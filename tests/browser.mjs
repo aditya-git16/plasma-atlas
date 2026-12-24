@@ -151,11 +151,30 @@ const jobs = [
     await shot('fusion');
     assert.match(page.url(), /height=field&show=fusion/);
   }),
-  visit('paths', { hash: '#path=tokamak' }, async (page, shot) => {
-    assert.match(await page.locator('[data-path-now]').textContent(), /per m³/);
-    await page.locator('[data-path-at]').fill('1');
-    assert.match(await page.locator('[data-path-now]').textContent(), /Divertor.*2 eV/);
-    await shot('path');
+  visit('why a wave does what it does', { hash: '#ionosphere&wave=6' }, async (page, shot) => {
+    const why = page.locator('[data-why-text]');
+    assert.match(await why.textContent(), /mostly bounces back.*Can the electrons keep up\? Yes/s);
+    await shot('why');
+    await page.locator('#wave').fill('8');
+    assert.match(await why.textContent(), /mostly passes.*Can the electrons keep up\? No/s, 'the reasons follow the slider');
+    const bars = page.locator('[data-art=sweep]');
+    await bars.scrollIntoViewIfNeeded();
+    const b = await bars.boundingBox();
+    await page.mouse.click(b.x + 4, b.y + b.height / 2);
+    assert.match(await why.textContent(), /mostly bounces back/, 'a click on the bars picks another wave');
+    await page.click('[data-close]');
+    await page.click('[data-theory]');
+    assert.equal(await title(page), 'How a plasma treats a wave');
+    assert.equal(await page.locator('[data-panel] canvas').count(), 5);
+    await page.waitForTimeout(1500);
+    await shot('theory');
+    await page.locator('[data-id=neon]').click();
+    assert.match(await why.textContent(), /mostly passes/);
+  }),
+  visit('old links to paths open the plain map', { hash: '#path=tokamak' }, async (page) => {
+    assert.ok(await page.locator('[data-panel]').isHidden());
+    assert.equal((await hiddenNames(page)).length, 0);
+    assert.equal(await page.locator('[data-mode=path]').count(), 0);
   }),
   visit('a whole tour', { hash: '#tour=radio.1' }, async (page, shot) => {
     for (let i = 1; i < 8; i++) await page.keyboard.press('ArrowRight');
@@ -163,8 +182,12 @@ const jobs = [
     await page.keyboard.press('ArrowLeft');
     await page.waitForTimeout(1700);
     await shot('tour');
+    assert.ok(await page.locator('[data-panel] canvas').evaluate((c) => {
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      return d.some((v, i) => i % 4 === 3 && v > 0);
+    }), 'the drawing is drawn');
     await page.keyboard.press('Escape');
-    assert.ok(await page.locator('[data-tray=tour]').isHidden());
+    assert.ok(await page.locator('[data-panel]').isHidden());
     await page.waitForTimeout(1800);
     assert.deepEqual(await hiddenNames(page), [], 'the whole map is back');
   }),

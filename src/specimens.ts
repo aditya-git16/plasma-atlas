@@ -15,6 +15,7 @@ class Kit {
   group = new THREE.Group();
   own: Own;
   updates: ((t: number) => void)[] = [];
+  signal?: (through: boolean) => void;
   private inks: THREE.LineBasicMaterial[] = [];
   private outline: THREE.ShaderMaterial;
   constructor(
@@ -708,8 +709,15 @@ const BUILD: Record<string, (k: Kit) => void> = {
       const u = i / 40, a = -0.27 + 0.54 * u, h = 0.2 + 0.5 * (1 - Math.abs(2 * u - 1) ** 1.35);
       hop.push(V(Math.sin(a) * (R + h), Math.cos(a) * (R + h) + cy, 0.3));
     }
-    k.add(k.line(hop, 0.35));
-    const curve = new THREE.CatmullRomCurve3(hop);
+    // a slow signal comes back down to the other mast; a fast one leaves for space
+    const from = hop[0]!, out = [0, 1, 2].map((i) => V(from.x + i * 0.5, from.y + i * 0.66, 0.3));
+    const lines = [k.add(k.line(hop, 0.7)), k.add(k.line(out, 0.7))], curves = [new THREE.CatmullRomCurve3(hop), new THREE.CatmullRomCurve3(out)];
+    let curve = curves[0]!;
+    k.signal = (through) => {
+      curve = curves[Number(through)]!;
+      lines.forEach((l, i) => (l.visible = i === Number(through)));
+    };
+    k.signal(false);
     // each pulse is a short train of waves, brightest in front
     const pulses = Array.from({ length: 18 }, (_, i) => k.add(k.solid(new THREE.SphereGeometry(0.026 * (1 - (i % 6) * 0.13), 16, 12), { color: '#1549a1' })));
     k.updates.push((t) => pulses.forEach((b, i) => curve.getPointAt((t * 0.22 + Math.floor(i / 6) / 3 + 1 - (i % 6) * 0.018) % 1, b.position)));
@@ -863,9 +871,11 @@ export interface Model {
   own: Own;
   setFade: (f: number) => void;
   updates: ((t: number) => void)[];
+  /** For a model that draws the wave itself: whether it gets through. */
+  signal?: (through: boolean) => void;
 }
 export function buildSpecimen(s: Specimen, shared: Shared): Model {
   const k = new Kit(shared, s);
   BUILD[s.id]!(k);
-  return { group: k.group, own: k.own, setFade: (f) => k.setFade(f), updates: k.updates };
+  return { group: k.group, own: k.own, setFade: (f) => k.setFade(f), updates: k.updates, signal: k.signal };
 }

@@ -122,25 +122,28 @@ export interface Wave {
 export const cutoffDensity = (f: number) => (EPS0 * ME * (2 * Math.PI * f) ** 2) / (E * E);
 
 /**
+ * How a plasma answers a wave of frequency f (Hz): the Drude medium ε = 1 − ωp²/(ω(ω + iν)). Returns ε − 1 in its
+ * real and imaginary parts, kept separate because it can be as small as 10⁻²⁰, and the refractive index a + ib.
+ */
+export function medium(f: number, { omega, nu }: Pick<PlasmaParams, 'omega' | 'nu'>) {
+  const w = 2 * Math.PI * f, x = (omega / w) ** 2, g = nu / w;
+  const dr = -x / (1 + g * g), ei = (x * g) / (1 + g * g), er = 1 + dr, size = Math.hypot(er, ei);
+  // written so that a tiny b is not lost
+  if (er > 0) {
+    const a = Math.sqrt((size + er) / 2);
+    return { x, g, dr, ei, a, b: ei / (2 * a) };
+  }
+  const b = Math.sqrt((size - er) / 2);
+  return { x, g, dr, ei, a: ei / (2 * b), b };
+}
+
+/**
  * A wave of frequency f (Hz) meets a flat, even sheet of plasma of thickness L, head on. The sheet is a Drude
  * medium, ε = 1 − ωp²/(ω(ω + iν)), and both faces reflect. Magnetic field, spectral lines, scattering and the
  * real shape are left out, so this says what the free electrons do and nothing more.
  */
 export function wave(f: number, { omega, nu }: Pick<PlasmaParams, 'omega' | 'nu'>, L: number): Wave {
-  const w = 2 * Math.PI * f, k = w / C;
-  const x = (omega / w) ** 2, g = nu / w;
-  // ε − 1, kept separate because it can be as small as 10⁻²⁰
-  const dr = -x / (1 + g * g), ei = (x * g) / (1 + g * g);
-  const er = 1 + dr, size = Math.hypot(er, ei);
-  // refractive index m = a + ib, written so that a tiny b is not lost
-  let a: number, b: number;
-  if (er > 0) {
-    a = Math.sqrt((size + er) / 2);
-    b = ei / (2 * a);
-  } else {
-    b = Math.sqrt((size - er) / 2);
-    a = ei / (2 * b);
-  }
+  const k = (2 * Math.PI * f) / C, { dr, ei, a, b } = medium(f, { omega, nu });
   // reflection at one face, r = (1 − m)/(1 + m) = −(ε − 1)/(1 + m)²
   const pr = (1 + a) ** 2 - b * b, pi = 2 * (1 + a) * b, pp = pr * pr + pi * pi;
   const rr = -(dr * pr + ei * pi) / pp, ri = -(ei * pr - dr * pi) / pp;

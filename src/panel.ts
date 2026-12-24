@@ -1,5 +1,7 @@
 // The numbers beside the map, for a chosen plasma or for one the reader makes up.
-import { band, compute, fmtField, fmtFreq, fmtKelvin, fmtLength, fmtShare, fmtTemp, magnetics, sci, wave, type Magnetics, type PlasmaInput, type PlasmaParams } from './physics.ts';
+import { compute, fmtField, fmtFreq, fmtKelvin, fmtLength, fmtTemp, magnetics, sci, type Magnetics, type PlasmaInput, type PlasmaParams } from './physics.ts';
+import { waveName, type Explained } from './explain.ts';
+import { TOURS, type Step, type Tour } from './tours.ts';
 import { ZOO, type Specimen } from './zoo.ts';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -61,13 +63,54 @@ function field(s: Specimen, m: Magnetics): string {
     <p class="note">${holds} ${beta} ${s.fieldNote ? esc(s.fieldNote) : ''}</p>`;
 }
 
-/** What the wave that is switched on does here. */
-export function waveNote(o: PlasmaInput, f: number | null): string {
-  if (f === null) return '';
-  const w = wave(f, compute(o), o.L);
-  const word = { passes: 'mostly passes', reflects: 'mostly bounces off', absorbed: 'is mostly absorbed' }[w.fate];
-  return `<p class="wave">A ${fmtFreq(f)} wave (${band(f)}) ${word}: ${fmtShare(w.T)} through, ${fmtShare(w.R)} back, ${fmtShare(w.A)} absorbed.</p>`;
-}
+/** Room for the explanation of what the wave that is switched on does here. whyText fills the words, main.ts the drawings. */
+export const whyFrame = `
+  <h3 data-why-wave></h3>
+  <canvas data-art="slab"></canvas>
+  <div data-why-text></div>
+  <p class="small">The same plasma and every other wave. Click to try one.</p>
+  <canvas data-art="sweep" class="pick"></canvas>`;
+export const whyTitle = (f: number) => `When ${waveName(f)}, meets it`;
+export const whyText = (e: Explained) => `
+  <p><b>${e.title}.</b> ${e.why}</p>
+  <ol class="asks">${e.asks.map((a) => `<li><span>${a.q}</span> <b>${a.a}</b><small>${a.say}</small></li>`).join('')}</ol>`;
+
+/** The theory common to every plasma. data-art names a drawing. */
+export const wavesPanel = `
+  <h2 tabindex="-1">How a plasma treats a wave</h2>
+  <p>Light, radio and X-rays are all the same thing: a push that points one way, then the other, over and over. The number of times it does so each second is its frequency.</p>
+  <h3>1. The push shakes the electrons</h3>
+  <p>Ions are too heavy to follow. Electrons are light, and they have a rhythm of their own, the plasma frequency.</p>
+  <canvas data-art="spring"></canvas>
+  <h3>2. Slower than the electrons: it bounces</h3>
+  <p>The electrons keep up. As they move they send out a wave of their own. Ahead, it cancels the one that came in, so nothing goes on. Backwards, it is the reflection. This is also why metals shine.</p>
+  <canvas data-art="slow"></canvas>
+  <h3>3. Faster than the electrons: it passes</h3>
+  <p>The push turns round before the electrons have moved far. They hardly answer, and the wave goes on.</p>
+  <canvas data-art="fast"></canvas>
+  <h3>4. Collisions on the way: it turns to heat</h3>
+  <p>An electron that is swinging and hits something loses its swing, and the energy becomes heat. If the plasma is big enough, even rare collisions use up the whole wave, although it would otherwise pass.</p>
+  <canvas data-art="hot"></canvas>
+  <h3>5. Too thin: it leaks</h3>
+  <p>A slow wave does not stop dead at the surface. It fades over some depth. If there is too little plasma, much of it comes out of the other side.</p>
+  <canvas data-art="thin"></canvas>
+  <h3>So, three questions</h3>
+  <p>Can the electrons keep up with the wave? Do collisions get in the way? Is there enough plasma? Click any plasma on the map to see its answers for the wave you have chosen.</p>`;
+
+export const tourPanel = (tour: Tour | null, n: number) => {
+  const picks = `<div class="picks">${TOURS.map((t) => `<button type="button" class="link" data-tour="${t.id}" aria-pressed="${t === tour}">${t.name}</button>`).join('')}</div>`;
+  if (!tour) return `<h2 tabindex="-1">Tours</h2><p>Each takes two or three minutes.</p>${picks}`;
+  const s: Step = tour.steps[n]!, end = n === tour.steps.length - 1;
+  return `${picks}
+    <h2 tabindex="-1">${s.title}</h2>
+    <canvas data-art="${s.art}"></canvas>
+    <p class="say">${s.say}</p>
+    <div class="run">
+      <button type="button" class="link" data-tour-step="-1" ${n ? '' : 'disabled'}>Back</button>
+      <span data-tour-count>${n + 1} of ${tour.steps.length}</span>
+      <button type="button" class="next" data-tour-step="1">${end ? 'Finish' : 'Next'}</button>
+    </div>`;
+};
 
 function tests(p: PlasmaParams, hasGas: boolean, own: boolean): string {
   const grade = (x: number) => (x < 1 ? 'no' : x < 10 ? 'just' : 'yes');
@@ -88,7 +131,7 @@ function tests(p: PlasmaParams, hasGas: boolean, own: boolean): string {
 
 const BASIS = { measured: 'Measured', predicted: 'Predicted', estimate: 'Estimated' };
 
-export function specimenPanel(s: Specimen, prev: Specimen | null, f: number | null): string {
+export function specimenPanel(s: Specimen, prev: Specimen | null): string {
   const p = compute(s);
   const m = s.B && s.ion ? magnetics(s.n, s.T, s.B, s.ion) : null;
   const i = ZOO.indexOf(s);
@@ -96,13 +139,13 @@ export function specimenPanel(s: Specimen, prev: Specimen | null, f: number | nu
   return `
     <h2 tabindex="-1">${esc(s.name)}</h2>
     <p>${esc(s.what)}</p>
+    <section class="why" data-why hidden>${whyFrame}</section>
     <dl class="given">
       <div><dt>Density</dt><dd>${sci(s.n)} per m³</dd></div>
       <div><dt>Electrons at</dt><dd>${fmtTemp(s.T)}<small>${fmtKelvin(s.T)}</small></dd></div>
       <div><dt>Size</dt><dd>${fmtLength(s.L)}<small>${esc(s.sizeOf)}</small></dd></div>
     </dl>
     <p>${esc(s.why)}</p>
-    <div data-wave-note>${waveNote(s, f)}</div>
     ${numbers(p, prev ? { name: prev.name, p: compute(prev) } : null)}
     ${ladder(p, s.L, s.tint[1], m)}
     ${m ? field(s, m) : ''}
@@ -133,14 +176,14 @@ export function ownPanel(o: Own): string {
       ${slider('L', 'Size', -6, 23, Math.log10(o.L), '')}
     </div>
     <p class="keep"><label for="own-name">Name</label><input id="own-name" type="text" maxlength="40" value="${esc(o.from ? `${o.from.name}, changed` : 'My plasma')}" /><button type="button" class="link" data-act="keep">Add to figure</button></p>
+    <section class="why" data-why hidden>${whyFrame}</section>
     <div data-live></div>`;
 }
-export function ownLive(o: Own, f: number | null): string {
+export function ownLive(o: Own): string {
   const p = compute(o);
   const dist = (s: Specimen) => Math.hypot(Math.log10(s.n / o.n), 2 * Math.log10(s.T / o.T));
   const near = [...ZOO].sort((a, b) => dist(a) - dist(b))[0]!;
   return `
-    ${waveNote(o, f)}
     ${numbers(p, o.from ? { name: `the original ${o.from.name.toLowerCase()}`, p: compute(o.from) } : null)}
     ${ladder(p, o.L, '#111')}
     ${tests(p, !!o.gas, true)}

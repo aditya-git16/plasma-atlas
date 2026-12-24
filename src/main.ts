@@ -1,10 +1,11 @@
 // Connects the map, the panel, the trays and the buttons in index.html.
 import './style.css';
 import { createMap, waveColour, type PlasmaMap } from './scene.ts';
-import { ownLive, ownPanel, ownText, specimenPanel, waveNote, type Own } from './panel.ts';
+import { ownLive, ownPanel, ownText, specimenPanel, tourPanel, wavesPanel, whyText, whyTitle, type Own } from './panel.ts';
+import { DIAGRAMS, show, slab, sweep, type Diagram } from './diagrams.ts';
+import { explain } from './explain.ts';
 import { byId, ZOO, type Group, type Specimen } from './zoo.ts';
 import { band, compute, fmtFreq, fmtLength, fmtTemp, HEIGHTS, sci, wave, WAVES, type Fate, type HeightKey, type LensKey } from './physics.ts';
-import { along, pathById, type Path } from './paths.ts';
 import { TOURS, tourById, type Tour } from './tours.ts';
 import { read, START, write, type State } from './state.ts';
 import { FIGURE, figureSvg, type Mine } from './figure.ts';
@@ -13,7 +14,7 @@ const root = document.querySelector<HTMLElement>('[data-plasma]')!;
 const $ = <T extends HTMLElement>(s: string, from: ParentNode = root) => from.querySelector<T>(s)!;
 const $$ = (s: string) => root.querySelectorAll<HTMLElement>(s);
 const panel = $('[data-panel]'), body = $('[data-body]'), foot = $('[data-foot]');
-type Mode = 'wave' | 'path' | 'tour';
+type Mode = 'wave' | 'tour';
 
 let map: PlasmaMap | null = null;
 const state: State = { ...START };
@@ -38,12 +39,40 @@ const frequency = () => (state.wave === null ? null : 10 ** state.wave);
 // ── the panel ─────────────────────────────────────────────────
 function cover() {
   const side = innerWidth > 760, open = !panel.hidden;
-  map?.setCover({ w: open && side ? panel.offsetWidth : 0, h: open && !side ? panel.offsetHeight : tour && chosen ? foot.offsetHeight + 20 : 0 });
+  map?.setCover({ w: open && side ? panel.offsetWidth : 0, h: open && !side ? panel.offsetHeight : open && mode === 'wave' ? foot.offsetHeight * 0.75 : 0 });
+}
+/** The drawings in the general explanation of waves. The rest belong to steps of the tours. */
+const at = (id: string, f: number, words: string) => slab(byId.get(id)!, f, byId.get(id)!.tint[1], waveColour(f), words);
+const ART: Record<string, Diagram> = {
+  ...DIAGRAMS,
+  slow: at('ionosphere', 1e6, 'AM radio meets the ionosphere'),
+  fast: at('ionosphere', 1e8, 'FM radio meets the ionosphere'),
+  hot: at('nebula', 1e6, 'AM radio meets the Orion Nebula'),
+  thin: at('neon', 1e6, 'AM radio meets a neon tube'),
+};
+/** Explains what the wave does to the plasma in the panel, if there are both. */
+let swept: { at(x: number, w: number): number } | null = null;
+function explainWave() {
+  const box = body.querySelector<HTMLElement>('[data-why]'), o = chosen ?? own, f = frequency();
+  if (!box) return;
+  box.hidden = f === null || !o;
+  if (f === null || !o) return;
+  const e = explain(o, f), tint = chosen?.tint[1] ?? own?.from?.tint[1] ?? '#444', s = sweep(o, f, tint);
+  $('[data-why-wave]', box).textContent = whyTitle(f);
+  $('[data-why-text]', box).innerHTML = whyText(e);
+  show($<HTMLCanvasElement>('[data-art=slab]', box), slab(o, f, tint, waveColour(f)), false);
+  show($<HTMLCanvasElement>('[data-art=sweep]', box), s, false);
+  swept = s;
 }
 function open(html: string) {
   body.innerHTML = html;
   panel.hidden = false;
   panel.scrollTop = 0;
+  root.dataset.side = mode === 'tour' ? 'tour' : 'plain';
+  body.querySelectorAll<HTMLCanvasElement>('canvas[data-art]').forEach((c) => {
+    const d = ART[c.dataset.art!];
+    if (d) show(c, d);
+  });
   root.dataset.open = '';
   body.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
 }
@@ -61,12 +90,14 @@ function select(id: string | null) {
   chosen = s;
   own = state.own = null;
   state.id = s.id;
-  open(specimenPanel(s, last === s ? null : last, frequency()));
+  open(specimenPanel(s, last === s ? null : last));
+  explainWave();
   cover();
   map?.select(s.id);
   remember();
 }
 function close() {
+  if (mode === 'tour') return setMode(null);
   if (panel.hidden && !chosen) return;
   if (chosen) last = chosen;
   chosen = own = null;
@@ -85,7 +116,8 @@ function live() {
     input.value = Math.log10(own[k]).toFixed(2);
     input.setAttribute('aria-valuetext', text[k]);
   }
-  $('[data-live]', body).innerHTML = ownLive(own, frequency());
+  $('[data-live]', body).innerHTML = ownLive(own);
+  explainWave();
 }
 function make(o: Own) {
   const fresh = !own;
@@ -103,8 +135,11 @@ function make(o: Own) {
 }
 
 body.addEventListener('click', (e) => {
-  const b = (e.target as HTMLElement).closest<HTMLElement>('button');
-  if (b?.dataset.go) select(b.dataset.go);
+  const t = e.target as HTMLElement, b = t.closest<HTMLElement>('button');
+  if (t.dataset.art === 'sweep' && swept) setWave(swept.at((e as MouseEvent).offsetX, t.clientWidth));
+  else if (b?.dataset.tour) goTour(tourById.get(b.dataset.tour)!, 0);
+  else if (b?.dataset.tourStep) turn(Number(b.dataset.tourStep));
+  else if (b?.dataset.go) select(b.dataset.go);
   else if (b?.dataset.act === 'tweak' && chosen) make({ n: chosen.n, T: chosen.T, L: chosen.L, Z: chosen.Z, gas: chosen.gas, from: chosen });
   else if (b?.dataset.act === 'keep' && own) {
     addMine({ name: $<HTMLInputElement>('#own-name', body).value.trim() || 'My plasma', n: [own.n, own.n], T: [own.T, own.T] });
@@ -184,27 +219,25 @@ linkButton.addEventListener('click', async () => {
   setTimeout(() => (linkButton.textContent = 'Copy link'), 1800);
 });
 
-// ── wave, paths and tours share one tray above the bar ────────
+// ── the wave has a tray above the bar, the tours use the panel ─
 function setMode(m: Mode | null) {
   if (mode === m) return;
   if (mode === 'wave') setWave(null);
-  if (mode === 'path') setPath(null);
   if (mode === 'tour') endTour();
   mode = m;
   $$('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
   $$('[data-tray]').forEach((t) => (t.hidden = t.dataset.tray !== m));
-  root.toggleAttribute('data-busy', m !== null);
+  root.toggleAttribute('data-busy', m === 'wave');
   if (m === 'wave') setWave(state.wave ?? 6);
-  if (m === 'path') setPath(pathById.get(state.path ?? 'sun')!);
-  if (m === 'tour') showTourList();
+  if (m === 'tour') open(tourPanel(null, 0));
   cover();
   map?.refit();
 }
 $$('[data-mode]').forEach((b) =>
   b.addEventListener('click', () => {
-    const m = b.dataset.mode as Mode;
-    if (m !== 'wave') close();
-    setMode(mode === m ? null : m);
+    const m = b.dataset.mode as Mode, next = mode === m ? null : m;
+    if (m === 'tour' && mode !== 'tour') close();
+    setMode(next);
   }),
 );
 
@@ -227,9 +260,7 @@ function setWave(k: number | null) {
     $$('[data-f]').forEach((b) => b.setAttribute('aria-pressed', String(Math.abs(Number(b.dataset.f) - k) < 0.011)));
   }
   tally();
-  const note = body.querySelector('[data-wave-note]');
-  if (chosen && note) note.innerHTML = waveNote(chosen, f);
-  if (own) live();
+  explainWave();
   remember();
 }
 /** Marks every name with what the wave does there, and counts them. */
@@ -250,98 +281,41 @@ function tally() {
   $('[data-wave-tally]').innerHTML = `→ passes <b>${count.passes}</b> &nbsp; ↩ reflects <b>${count.reflects}</b> &nbsp; × is absorbed by <b>${count.absorbed}</b>`;
 }
 
-let path: Path | null = null, pathU = 0, playing = false, pathFrame = 0;
-const pathAt = $<HTMLInputElement>('[data-path-at]'), play = $('[data-play]');
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-function setPath(p: Path | null) {
-  path = p;
-  state.path = p?.id ?? null;
-  cancelAnimationFrame(pathFrame);
-  map?.setPath(p);
-  if (p) {
-    $$('[data-path]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.path === p.id)));
-    $('[data-path-say]').innerHTML = `${p.say} <span class="small">Sources: ${p.sources.map((s, i) => `<a href="${s.url}" title="${s.label}">${i + 1}</a>`).join(', ')}. Straight lines join the known points.</span>`;
-    walkTo(0);
-    run(!calm);
-  }
-  remember();
-}
-function walkTo(u: number) {
-  if (!path) return;
-  pathU = u;
-  map?.setPathAt(u);
-  pathAt.value = String(u);
-  const q = along(path, u), c = compute(q);
-  $('[data-path-now]').innerHTML = `<b>${q.name}</b>: ${sci(q.n)} per m³, ${fmtTemp(q.T)}, Debye length ${fmtLength(c.debye)}, ${sci(c.nd)} electrons per Debye sphere`;
-}
-function run(on: boolean) {
-  playing = on;
-  play.textContent = on ? 'Pause' : 'Play';
-  cancelAnimationFrame(pathFrame);
-  if (!on || !path) return;
-  let before = performance.now();
-  const legs = path.stops.length - 1;
-  const tick = (now: number) => {
-    const u = pathU + Math.min((now - before) / 1000, 0.1) / (legs * 3.2 + 1);
-    before = now;
-    walkTo(Math.min(u, 1));
-    if (u >= 1) return run(false);
-    pathFrame = requestAnimationFrame(tick);
-  };
-  pathFrame = requestAnimationFrame(tick);
-}
-play.addEventListener('click', () => {
-  if (!playing && pathU >= 1) walkTo(0);
-  run(!playing);
+$('[data-theory]').addEventListener('click', () => {
+  close();
+  open(wavesPanel);
+  cover();
+  map?.refit();
 });
-pathAt.addEventListener('input', () => {
-  run(false);
-  walkTo(Number(pathAt.value));
-});
-$$('[data-path]').forEach((b) => b.addEventListener('click', () => setPath(pathById.get(b.dataset.path!)!)));
 
-function showTourList() {
-  $('[data-tour-say]').textContent = 'Pick a tour. Each takes two or three minutes. The arrow keys move through it.';
-  $('[data-tour-run]').hidden = true;
-  $$('[data-tour]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
-}
 function goTour(t: Tour, step: number) {
   const n = Math.min(Math.max(step, 0), t.steps.length - 1), s = t.steps[n]!;
   setMode('tour');
-  if (!panel.hidden) shut();
   own = state.own = null;
   tour = { tour: t, step: n };
   state.tour = { id: t.id, step: n };
-  $$('[data-tour]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tour === t.id)));
-  $('[data-tour-run]').hidden = false;
-  $('[data-tour-say]').textContent = s.say;
-  $('[data-tour-count]').textContent = `${n + 1} of ${t.steps.length}`;
-  $<HTMLButtonElement>('[data-tour-step="-1"]').style.visibility = n ? 'visible' : 'hidden';
-  $('[data-tour-step="1"]').textContent = n === t.steps.length - 1 ? 'Finish' : 'Next';
+  chosen = null; // so that changing the wave or the filter does not touch the last step's plasma
   setLens(s.lens ?? 'debye');
   setHeight(s.height ?? 'debye');
   setShow(s.show ?? null);
   setWave(s.f ? Math.log10(s.f) : null);
-  state.path = s.path ?? null;
-  map?.setPath(s.path ? pathById.get(s.path)! : null);
-  if (s.path) map?.setPathAt(1);
-  chosen = s.id ? byId.get(s.id)! : null;
+  map?.setFocus(s.look ?? null);
+  open(tourPanel(t, n));
   cover();
-  if (chosen) map?.select(chosen.id);
+  if (s.id) map?.select(s.id);
   else map?.clear();
-  $('[data-tour-say]').focus({ preventScroll: true });
   remember();
 }
 function endTour() {
-  if (!tour) return;
-  tour = state.tour = null;
-  chosen = null;
-  state.path = null;
-  setWave(null);
-  setLens('debye');
-  setHeight('debye');
-  setShow(null);
-  map?.setPath(null);
+  shut();
+  if (tour) {
+    tour = state.tour = null;
+    setWave(null);
+    setLens('debye');
+    setHeight('debye');
+    setShow(null);
+    map?.setFocus(null);
+  }
   cover();
   map?.clear();
   remember();
@@ -351,8 +325,6 @@ const turn = (by: number) => {
   if (tour.step + by >= tour.tour.steps.length) setMode(null);
   else goTour(tour.tour, tour.step + by);
 };
-$$('[data-tour]').forEach((b) => b.addEventListener('click', () => goTour(tourById.get(b.dataset.tour!)!, 0)));
-$$('[data-tour-step]').forEach((b) => b.addEventListener('click', () => turn(Number(b.dataset.tourStep))));
 document.addEventListener('keydown', (e) => {
   if (dialog.open || (e.target as HTMLElement).closest('input, select')) return;
   if (e.key === 'Escape') {
@@ -494,9 +466,6 @@ function restore() {
   if (s.wave !== null) {
     state.wave = s.wave;
     setMode('wave');
-  } else if (s.path) {
-    state.path = s.path;
-    setMode('path');
   }
   if (s.id) select(s.id);
   else if (s.own) make({ ...s.own, from: null });

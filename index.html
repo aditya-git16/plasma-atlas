@@ -41,27 +41,10 @@
             <div class="picks" data-wave-picks></div>
             <p data-wave-tally aria-live="polite"></p>
             <p class="small">
-              On the floor, the dotted wave runs up to the density where it must stop. Zoom in, or point at a plasma, to
-              watch what gets in, bounces off and gets out. Free electrons only, each plasma a flat sheet; not to scale.
+              <button type="button" class="link" data-theory>How waves work</button> explains it once for all plasmas.
+              Click a plasma to see why the wave passes, bounces or turns to heat there. On the floor, the dots run up to
+              the density that stops this wave.
             </p>
-          </div>
-          <div class="tray" data-tray="path" hidden>
-            <div class="picks"><!--paths--></div>
-            <p data-path-say></p>
-            <div class="run">
-              <button type="button" class="link" data-play>Pause</button>
-              <input type="range" min="0" max="1" step="0.002" value="0" aria-label="How far along" data-path-at />
-            </div>
-            <p data-path-now></p>
-          </div>
-          <div class="tray" data-tray="tour" hidden>
-            <div class="picks" data-tour-list><!--tours--></div>
-            <p class="say" data-tour-say tabindex="-1"></p>
-            <div class="run" data-tour-run>
-              <button type="button" class="link" data-tour-step="-1">Back</button>
-              <span data-tour-count></span>
-              <button type="button" class="link" data-tour-step="1">Next</button>
-            </div>
           </div>
           <div class="bar">
             <div role="group" aria-label="View">
@@ -79,7 +62,6 @@
             <label>Show <select data-show><!--groups--></select></label>
             <div role="group" aria-label="Explore">
               <button type="button" data-mode="wave" aria-pressed="false">Wave</button>
-              <button type="button" data-mode="path" aria-pressed="false">Paths</button>
               <button type="button" data-mode="tour" aria-pressed="false">Tours</button>
             </div>
             <div role="group" aria-label="Take away">
@@ -135,12 +117,25 @@
           checked against its table of typical plasmas. The formulary puts ln Λ at about 10% accuracy at best, and it
           fails when ln Λ is near 1, so it is never allowed below 2. That limit is reached only at the centre of the Sun and inside Jupiter.
         </p>
+        <h2>Why plasmas reflect, absorb or pass a wave</h2>
+        <p>
+          A wave pushes electrons one way and then the other. If the wave is slower than the plasma frequency, the
+          electrons keep up. The wave they send out cancels the incoming one ahead of them and travels back as the
+          reflection. If the wave is faster, they barely move and it goes on.
+        </p>
+        <p>
+          Two things change this. Electrons that collide lose their swing as heat, so a thick plasma can absorb a wave
+          that would otherwise pass. And a slow wave fades over some depth instead of stopping dead, so a plasma that is
+          thin enough lets part of it leak through. Choose Wave on the map and click a plasma to see these answers worked
+          out with its own numbers.
+        </p>
         <h2>What is drawn, not simulated</h2>
         <p>
           Dots, heights, floor lines and every number come from the formulas above. The little machines, the glow and
           the motion are illustrations. They are not to scale and do not solve any plasma equations. Each dot is one
           typical point; the pool of colour under it shows how far real examples spread. Where two models would overlap,
-          they stand a little aside and a line runs back to the exact dot.
+          they stand a little aside and a line runs back to the exact dot. In the small drawings beside the map, the
+          percentages, ratios and bars are computed; the motion and wavelengths are chosen so that they can be seen.
         </p>
         <p>
           The wave treats each plasma as a flat, even sheet and counts only its free electrons. It leaves out magnetic

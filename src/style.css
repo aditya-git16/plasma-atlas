@@ -90,6 +90,7 @@ button {
 
 /* the map */
 .plasma {
+  --panel: 372px;
   position: relative;
   height: calc(100svh - 48px);
   min-height: 460px;
@@ -103,7 +104,7 @@ button {
   /* two fingers zoom the map, never the page */
   touch-action: pan-x pan-y;
 }
-.plasma canvas {
+.plasma [data-canvas] {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -147,7 +148,15 @@ button {
   max-width: 190px;
   text-align: center;
 }
-.plasma .ticks[data-state='hush'] span {
+/* what the wave does at the plasma that is open */
+.plasma .ticks .flow {
+  color: #111;
+  font-size: 14px;
+  font-weight: 700;
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff, 0 0 6px #fff;
+  transition: none;
+}
+.plasma .ticks[data-state='hush'] span:not(.flow) {
   opacity: 0;
 }
 .plasma .labels button {
@@ -182,16 +191,11 @@ button {
 .plasma .labels i:empty {
   display: none;
 }
-.plasma .ticks .stop,
 .plasma .ticks .cutoff {
   color: var(--accent);
   font-weight: 700;
   text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff;
   z-index: 1;
-}
-.plasma .wave {
-  border-left: 3px solid var(--accent);
-  padding-left: 10px;
 }
 .plasma .keep {
   display: flex;
@@ -369,12 +373,6 @@ select {
 .plasma .run .link {
   min-width: 44px;
 }
-.plasma .tray .say {
-  font-size: 16px;
-  line-height: 1.5;
-  min-height: 3em;
-  outline: none;
-}
 .plasma .tray b {
   font-variant-numeric: tabular-nums;
 }
@@ -384,7 +382,7 @@ select {
   top: 0;
   right: 0;
   bottom: 0;
-  width: 352px;
+  width: var(--panel);
   overflow-y: auto;
   overscroll-behavior: contain;
   background: #fff;
@@ -393,6 +391,81 @@ select {
   font-size: 14px;
   -webkit-user-select: text;
   user-select: text;
+}
+.plasma[data-side='tour'] {
+  --panel: 430px;
+}
+.plasma .panel canvas {
+  display: block;
+  width: 100%;
+  margin: 10px 0 14px;
+}
+.plasma .panel canvas.pick {
+  cursor: pointer;
+  margin-top: 4px;
+}
+.plasma .panel .small {
+  font-size: 12px;
+  color: #666;
+  margin: 12px 0 0;
+}
+.plasma .why {
+  border-top: 1px solid #111;
+  border-bottom: 1px solid #111;
+  margin: 14px 0 16px;
+}
+.plasma .panel .why h3 {
+  margin-top: 12px;
+}
+.plasma .asks {
+  margin: 0;
+  padding: 0 0 0 18px;
+}
+.plasma .asks li {
+  margin-bottom: 8px;
+}
+/* tours: one drawing at a time, with Next always in the same place */
+.plasma[data-side='tour'] .panel {
+  padding: 18px 26px 0;
+}
+.plasma[data-side='tour'] .body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.plasma[data-side='tour'] .close {
+  position: absolute;
+  right: 12px;
+  top: 14px;
+  float: none;
+  margin: 0;
+}
+.plasma[data-side='tour'] .picks {
+  font-size: 13px;
+  gap: 2px 16px;
+  margin: 0 36px 20px 0;
+}
+.plasma .panel .say {
+  font-size: 16px;
+  line-height: 1.5;
+}
+.plasma .panel .run {
+  position: sticky;
+  bottom: 0;
+  justify-content: space-between;
+  margin-top: auto;
+  padding: 12px 0 16px;
+  background: #fff;
+  border-top: 1px solid #111;
+}
+.plasma .run .next {
+  padding: 8px 22px;
+  background: #111;
+  color: #fff;
+  font-weight: 700;
+}
+.plasma .run :disabled {
+  visibility: hidden;
 }
 .plasma .close {
   position: sticky;
@@ -592,7 +665,7 @@ select {
 @media (min-width: 761px) {
   /* keep the buttons clear of the side panel */
   .plasma[data-open] .foot {
-    right: 376px;
+    right: calc(var(--panel) + 24px);
   }
 }
 @media (max-width: 760px) {
@@ -619,9 +692,6 @@ select {
   }
   .plasma .bar select {
     max-width: 118px;
-  }
-  .plasma .tray .say {
-    font-size: 15px;
   }
   .plasma .tray .small,
   .plasma .ticks :is(.contour, .region, .axis),

@@ -1,9 +1,10 @@
 // Links, journeys, model spacing and the figure: everything about the map that needs no browser.
 import { describe, expect, it } from 'vitest';
 import { figureSvg } from '../src/figure.ts';
-import { along, PATHS, pathById } from '../src/paths.ts';
-import { compute, HEIGHTS } from '../src/physics.ts';
-import { RANGE, SIZE, standApart, SX, SZ } from '../src/scene.ts';
+import { DIAGRAMS } from '../src/diagrams.ts';
+import { explain } from '../src/explain.ts';
+import { compute, cutoffDensity, HEIGHTS, WAVES } from '../src/physics.ts';
+import { SIZE, standApart, SX, SZ } from '../src/scene.ts';
 import { read, START, write, type State } from '../src/state.ts';
 import { TOURS } from '../src/tours.ts';
 import { byId, GROUPS, ZOO } from '../src/zoo.ts';
@@ -22,30 +23,37 @@ describe('links', () => {
     expect(read('#tour=radio.3').tour).toEqual({ id: 'radio', step: 2 });
   });
   it('ignores what it does not understand', () => {
-    for (const bad of ['#nothing', '#height=__proto__', '#wave=1e9', '#wave=', '#own=1,2', '#own=a,b,c', '#cam=1,2,3', '#path=x', '#%E0%A4%A', '#show=constructor', '#tour=radio'])
+    for (const bad of ['#nothing', '#height=__proto__', '#wave=1e9', '#wave=', '#own=1,2', '#own=a,b,c', '#cam=1,2,3', '#path=tokamak', '#%E0%A4%A', '#show=constructor', '#tour=radio'])
       expect(read(bad), bad).toEqual(START);
   });
 });
 
-describe('journeys and tours', () => {
-  it('pass through their stops and stay on the map', () => {
-    for (const p of PATHS) {
-      p.stops.forEach((q, i) => expect(along(p, i / (p.stops.length - 1)).n / q.n).toBeCloseTo(1, 6));
-      for (let u = 0; u <= 1; u += 0.05) {
-        const q = along(p, u);
-        expect(Math.log10(q.n)).toBeGreaterThan(RANGE.n[0]);
-        expect(Math.log10(q.n)).toBeLessThan(RANGE.n[1]);
-        expect(Math.log10(q.T)).toBeGreaterThan(RANGE.T[0]);
-        expect(Math.log10(q.T)).toBeLessThan(RANGE.T[1]);
-      }
-      for (const id of p.ids) expect(byId.has(id)).toBe(true);
+describe('tours', () => {
+  it('only name things that exist', () => {
+    for (const s of TOURS.flatMap((t) => t.steps)) {
+      for (const id of [...(s.id ? [s.id] : []), ...(s.look ?? [])]) expect(byId.has(id), id).toBe(true);
+      expect(Object.hasOwn(DIAGRAMS, s.art), s.art).toBe(true);
     }
   });
-  it('tours only name things that exist', () => {
-    for (const s of TOURS.flatMap((t) => t.steps)) {
-      if (s.id) expect(byId.has(s.id)).toBe(true);
-      if (s.path) expect(pathById.has(s.path)).toBe(true);
+  it('show every drawing exactly once', () => {
+    expect(TOURS.flatMap((t) => t.steps.map((s) => s.art)).sort()).toEqual(Object.keys(DIAGRAMS).sort());
+  });
+});
+
+describe('why a wave does what it does', () => {
+  const all = ZOO.flatMap((s) => WAVES.map((w) => ({ s, f: w.f, e: explain(s, w.f) })));
+  it('gives an explanation that agrees with the answer', () => {
+    for (const { s, f, e } of all) {
+      const where = `${s.id} at ${f}`;
+      expect(e.R + e.T + e.A, where).toBeCloseTo(1, 6);
+      expect({ mirror: 'reflects', metal: 'reflects', step: 'reflects', fast: 'passes', thin: 'passes', gassy: 'passes', haze: 'absorbed', lossy: 'absorbed' }[e.cause], where).toBe(e.fate);
+      // "can the electrons keep up?" is the same question as "is it denser than the cutoff?"
+      expect(e.asks[0]!.a === 'Yes', where).toBe(s.n > cutoffDensity(f));
+      expect(JSON.stringify(e), where).not.toMatch(/NaN|Infinity|undefined|null/);
     }
+  });
+  it('never lets a wave through a plasma it says is enough to stop it', () => {
+    for (const { s, f, e } of all) if (e.x > 1 && e.strength > 1.5 && e.L > 3 * e.depth) expect(e.T, `${s.id} at ${f}`).toBeLessThan(0.05);
   });
 });
 

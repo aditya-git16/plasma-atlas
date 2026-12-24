@@ -1,17 +1,21 @@
-// Three short guided tours. Each step sets the map up and says one thing about it.
+// Three short guided tours. Each step sets the map up, shows one drawing (src/diagrams.ts) and says one thing.
 import type { HeightKey, LensKey } from './physics.ts';
 import type { Group } from './zoo.ts';
 
 export interface Step {
+  title: string;
   say: string;
+  /** the drawing, by its name in DIAGRAMS */
+  art: string;
   /** a plasma to fly to; without one, the whole map */
   id?: string;
+  /** plasmas that stand out when the whole map is shown */
+  look?: string[];
   lens?: LensKey;
   height?: HeightKey;
   show?: Group;
   /** frequency of a wave to shine through everything, Hz */
   f?: number;
-  path?: string;
 }
 export interface Tour {
   id: string;
@@ -24,39 +28,37 @@ export const TOURS: Tour[] = [
     id: 'plasma',
     name: 'What makes a plasma?',
     steps: [
-      { say: 'A plasma is gas with free electrons and ions. Every one here sits at its own density, from left to right, and electron temperature, from front to back.' },
-      { say: 'Put a charge into a plasma and others crowd round to hide it. The distance that takes is the Debye length. The lines on the floor join places where it is the same.', lens: 'debye' },
-      { id: 'flame', say: 'A candle flame is only a few hundred Debye lengths wide, and its electrons hit gas before they can swing back and forth. It is barely a plasma.' },
-      { id: 'neon', say: 'A neon sign has similar numbers of electrons, but far less gas in the way. They reach 35,000 K while the tube stays cool.' },
-      { id: 'nebula', say: 'The Orion Nebula is emptier than most vacuum chambers. It is still an excellent plasma, because it is about 10¹⁸ Debye lengths wide. Size makes up for density.' },
-      { say: 'The other test is how many electrons share the hiding. In the hatched corner there is less than one per Debye sphere, and the usual picture fails.', lens: 'number' },
-      { id: 'jupiter', say: 'Inside Jupiter is such a place. Pressure frees the electrons and quantum rules set how they move. It is matter in between plasma and liquid metal.', lens: 'number' },
+      { title: 'A gas that has come apart', art: 'ionise', say: 'Heat a gas enough and electrons break free from their atoms. What is left behind are ions. Now everything carries a charge, so everything pushes and pulls on everything else. All 21 plasmas on the map are like this.' },
+      { title: 'It hides charges', art: 'shield', lens: 'debye', look: [], say: 'Put a charge into a plasma, and electrons crowd round until it can no longer be felt from outside. The distance this takes is the Debye length. Each line on the floor of the map joins places where it is the same.' },
+      { title: 'Test 1: is it wide enough?', art: 'size', id: 'nebula', say: 'To hide a charge, a plasma must be much wider than its Debye length. The Orion Nebula is emptier than most vacuum chambers, but it is so vast that it passes easily. On the map, taller means more Debye lengths across.' },
+      { title: 'Test 2: are there enough electrons?', art: 'share', id: 'jupiter', lens: 'number', say: 'Hiding a charge is teamwork, so many electrons must be within one Debye length of it. Inside Jupiter they are so tightly packed that the Debye length is shorter than the gap between two electrons. The simple picture fails there.' },
+      { title: 'Test 3: can it swing freely?', art: 'swing', id: 'neon', say: 'Push the electrons and they should swing back and forth. Hitting gas spoils it. Around a returning spacecraft they swing many times. In a neon sign they manage about one swing. In a candle flame they hit gas so often that they only creep back.' },
+      { title: 'Putting it together', art: 'verdict', look: ['nebula', 'tokamak', 'neon', 'flame', 'jupiter'], say: 'A tick is a clear pass, a dash is only just, and a cross is a fail. Being a plasma is a matter of degree. Click any plasma on the map to see how it does.' },
     ],
   },
   {
     id: 'radio',
     name: 'Why radio goes silent',
     steps: [
-      { say: 'Electrons in a plasma can swing back and forth only so fast: the plasma frequency. The lines on the floor now show it. A slower wave is pushed back out.', lens: 'frequency' },
-      { say: 'This is AM radio, at 1 MHz. The blue wall is the cutoff: thick plasmas to its right are too dense to let it through.', lens: 'frequency', f: 1e6 },
-      { id: 'ionosphere', say: 'The ionosphere is on the far side of that wall, so AM radio bounces off it. That is how distant stations are heard, best of all at night.', f: 1e6 },
-      { id: 'ionosphere', say: 'FM radio, at 100 MHz, is fast enough to go straight through. It does not come back down, so FM only reaches the horizon.', f: 1e8 },
-      { id: 'reentry', say: 'A returning spacecraft makes its own plasma, a million times denser. At 2.4 GHz almost nothing gets out, and the crew are out of contact.', f: 2.4e9 },
-      { id: 'reentry', say: 'A faster signal, at 30 GHz, does get through this one. Denser re-entries need other tricks, such as sending the signal up to a satellite from behind.', f: 3e10 },
-      { id: 'neon', say: 'Density is not everything. A neon tube is so thin that much of a slow radio wave leaks through, even though its electrons are dense enough to stop it.', f: 1e6 },
-      { say: 'Green light passes through nearly everything here. Only matter as dense as a star’s centre, a planet’s or a fusion capsule’s turns it away.', lens: 'frequency', f: 5.635e14 },
+      { title: 'Electrons have a rhythm', art: 'spring', lens: 'frequency', look: [], say: 'Pull the electrons to one side and the ions pull them back. They swing at one particular rate, the plasma frequency. It depends only on how many electrons there are, so the lines on the floor now run straight from front to back.' },
+      { title: 'Slow waves bounce, fast waves pass', art: 'compare', id: 'ionosphere', lens: 'frequency', say: 'A wave shakes the electrons. If it is slower than their own rhythm, they keep up and throw it back. If it is faster, they cannot follow, and it goes on through.' },
+      { title: 'AM radio bounces off the sky', art: 'sky-am', id: 'ionosphere', f: 1e6, say: 'AM radio is slower than the electrons of the ionosphere, a thin plasma high above us. It bounces, and comes down far beyond the horizon. That is how distant stations are heard, best of all at night.' },
+      { title: 'FM radio does not', art: 'sky-fm', id: 'ionosphere', f: 1e8, say: 'FM radio is a hundred times faster. It goes straight through and never comes back, so you can hear an FM station only about as far as its mast can see.' },
+      { title: 'A spacecraft inside its own plasma', art: 'craft-low', id: 'reentry', f: 2.4e9, say: 'A returning capsule heats the air into a plasma about a million times denser than the ionosphere. Now even a 2.4 GHz signal is too slow. It bounces off, and for a few minutes the crew are out of contact.' },
+      { title: 'One way round it', art: 'craft-high', id: 'reentry', f: 3e10, say: 'At 30 GHz the signal is faster than the electrons and gets through. The crew can also talk to a satellite above them, through the thinner plasma behind the capsule.' },
+      { title: 'Thin plasmas leak', art: 'leaky', id: 'neon', f: 1e6, say: 'AM radio is slower than the electrons in a neon tube too, but most of it gets through. There are too few electrons across such a thin tube to stop the wave.' },
+      { title: 'What about light?', art: 'tally', lens: 'frequency', f: 5.635e14, say: 'Light is so fast that almost no plasma can stop it. Only the densest matter here stops green light. The centre of the Sun and a fusion capsule bounce it back, and the inside of Jupiter soaks it up. Everything else here lets it through.' },
     ],
   },
   {
     id: 'fusion',
     name: 'Three ways to fusion',
     steps: [
-      { say: 'Fusion needs fuel that is hot, dense and held together for long enough. These three share the work out very differently.', show: 'fusion' },
-      { id: 'sun-core', say: 'The Sun uses gravity. Its centre is cooler than any reactor and fuses very slowly, but it is huge and has billions of years.' },
-      { id: 'tokamak', say: 'A tokamak uses magnetic fields. The fuel is 200,000 times thinner than air, so it must be many times hotter than the Sun’s centre and stay in place for seconds.' },
-      { id: 'icf', say: 'Laser fusion holds nothing. It squeezes a capsule so hard that the fuel burns in a tenth of a nanosecond, before it can fly apart.' },
-      { say: 'Height is now the pressure of the electrons. The tokamak works at a few atmospheres. The other two need a hundred billion.', show: 'fusion', height: 'pressure' },
-      { say: 'Inside a tokamak the plasma must also cool from 23,000 to about 2 electronvolts on its way to the wall. That journey is one of the hardest parts.', path: 'tokamak' },
+      { title: 'Why it has to be so hot', art: 'collide', show: 'fusion', say: 'Nuclei all have positive charge, so they push each other away. Only if they meet very fast do they get close enough to fuse. So the fuel must be hot, there must be enough of it, and it must stay together. Here are three ways.' },
+      { title: 'The Sun uses its weight', art: 'gravity', id: 'sun-core', say: 'The Sun is so heavy that its own gravity holds the hot gas in. Its centre is cooler than a fusion reactor and burns very slowly, but it is huge and has billions of years.' },
+      { title: 'A tokamak uses magnets', art: 'field', id: 'tokamak', say: 'A charged particle cannot fly straight across a magnetic field. It circles round it. So a strong field keeps the fuel off the wall. The fuel is far thinner than air, so it must be much hotter than the Sun’s centre and held for seconds.' },
+      { title: 'Lasers squeeze it', art: 'squeeze', id: 'icf', say: 'Laser fusion does not hold the fuel at all. It crushes a tiny capsule so hard that the fuel burns before it has time to fly apart.' },
+      { title: 'Three ways to share the work', art: 'trade', show: 'fusion', height: 'pressure', say: 'The Sun is coolest but holds on longest. The tokamak has the least pressure, so it needs heat and time. The laser has almost no time, so it needs enormous pressure. On the map, taller now means more pressure.' },
     ],
   },
 ];

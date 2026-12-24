@@ -2,8 +2,6 @@
 // so the names, the table and the equations are there even without JavaScript or WebGL.
 import katex from 'katex';
 import { compute, fmtField, fmtFreq, fmtLength, fmtTemp, HEIGHTS, sci } from './physics.ts';
-import { PATHS } from './paths.ts';
-import { TOURS } from './tours.ts';
 import { GROUPS, ZOO } from './zoo.ts';
 
 const labels = ZOO.map(
@@ -38,7 +36,5 @@ const formulas = [
 const options = (o: [string, string][]) => o.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
 const heights = options(Object.entries(HEIGHTS).map(([k, h]) => [k, h.name]));
 const groups = options([['', `All ${ZOO.length}`], ...Object.entries(GROUPS)]);
-const list = (kind: string, items: { id: string; name: string }[]) => items.map((t) => `<button type="button" class="link" data-${kind}="${t.id}">${t.name}</button>`).join('');
-
 export const fillPage = (html: string) =>
-  html.replace('<!--labels-->', () => labels).replace('<!--table-->', () => table).replace('<!--formulas-->', () => formulas).replace('<!--heights-->', () => heights).replaceAll('<!--groups-->', () => groups).replace('<!--tours-->', () => list('tour', TOURS)).replace('<!--paths-->', () => list('path', PATHS));
+  html.replace('<!--labels-->', () => labels).replace('<!--table-->', () => table).replace('<!--formulas-->', () => formulas).replace('<!--heights-->', () => heights).replaceAll('<!--groups-->', () => groups);
