@@ -1,7 +1,8 @@
 // Links, journeys, model spacing and the figure: everything about the map that needs no browser.
 import { describe, expect, it } from 'vitest';
 import { figureSvg } from '../src/figure.ts';
-import { DIAGRAMS } from '../src/diagrams.ts';
+import { BASICS } from '../src/basics.ts';
+import { DIAGRAMS, Pen } from '../src/diagrams.ts';
 import { explain } from '../src/explain.ts';
 import { compute, cutoffDensity, HEIGHTS, WAVES } from '../src/physics.ts';
 import { SIZE, standApart, SX, SZ } from '../src/scene.ts';
@@ -37,6 +38,30 @@ describe('tours', () => {
   });
   it('show every drawing exactly once', () => {
     expect(TOURS.flatMap((t) => t.steps.map((s) => s.art)).sort()).toEqual(Object.keys(DIAGRAMS).sort());
+  });
+});
+
+describe('the basics', () => {
+  /** Draws on a canvas that only remembers the words. */
+  const words = (id: string, t: number, w: number) => {
+    const said: string[] = [];
+    const c = new Proxy({}, { get: (_, k) => (k === 'fillText' ? (s: string) => said.push(s) : () => {}), set: () => true });
+    BASICS.find((b) => b.id === id)!.art.draw(new Pen(c as CanvasRenderingContext2D, w, 236), t);
+    return said.join(' ');
+  };
+  it('shows a plasma closer to neutral the more of it is counted', () => {
+    for (const w of [300, 345]) {
+      const small: number[] = [], large: number[] = [];
+      for (let t = 0; t < 90; t += 0.1) {
+        const [, plus, minus] = /(\d+) positive (\d+) negative/.exec(words('neutral', t, w))!.map(Number) as [number, number, number];
+        const off = Math.abs(plus - minus) / Math.max(plus + minus, 1);
+        if (plus + minus < 12) small.push(off);
+        if (plus + minus > 90) large.push(off);
+      }
+      const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+      expect(mean(small), `${w} px`).toBeGreaterThan(5 * mean(large));
+      expect(mean(large)).toBeLessThan(0.03);
+    }
   });
 });
 

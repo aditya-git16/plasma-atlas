@@ -1,6 +1,7 @@
 // The parts of the page that come from the data. vite.config.ts writes them into index.html at build time,
 // so the names, the table and the equations are there even without JavaScript or WebGL.
 import katex from 'katex';
+import { BASICS } from './basics.ts';
 import { compute, fmtField, fmtFreq, fmtLength, fmtTemp, HEIGHTS, sci } from './physics.ts';
 import { GROUPS, ZOO } from './zoo.ts';
 
@@ -36,5 +37,7 @@ const formulas = [
 const options = (o: [string, string][]) => o.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
 const heights = options(Object.entries(HEIGHTS).map(([k, h]) => [k, h.name]));
 const groups = options([['', `All ${ZOO.length}`], ...Object.entries(GROUPS)]);
+const basics = BASICS.map((b) => `<article><canvas data-basic="${b.id}" role="img" aria-label="${b.art.alt}"></canvas><h3>${b.title}</h3><p>${b.say}</p></article>`).join('\n');
+
 export const fillPage = (html: string) =>
-  html.replace('<!--labels-->', () => labels).replace('<!--table-->', () => table).replace('<!--formulas-->', () => formulas).replace('<!--heights-->', () => heights).replaceAll('<!--groups-->', () => groups);
+  html.replace('<!--labels-->', () => labels).replace('<!--basics-->', () => basics).replace('<!--table-->', () => table).replace('<!--formulas-->', () => formulas).replace('<!--heights-->', () => heights).replaceAll('<!--groups-->', () => groups);

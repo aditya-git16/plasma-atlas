@@ -1,7 +1,7 @@
 // The map's physics, checked against the NRL Plasma Formulary table "Approximate Magnitudes in Some Typical
 // Plasmas" (2016, p. 40). That table is rounded to one digit, so agreement is checked to within its rounding.
 import { describe, expect, it } from 'vitest';
-import { AMU, C, compute, cutoffDensity, debyeLength, debyeNumber, LENSES, plasmaOmega, fmtFreq, fmtKelvin, fmtLength, fmtTemp, gyroradius, magnetics, ME, sci, wave } from '../src/physics.ts';
+import { AMU, C, compute, cutoffDensity, debyeLength, debyeNumber, LENSES, plasmaOmega, fmtFreq, fmtKelvin, fmtLength, fmtTemp, gyroradius, ionised, magnetics, ME, sci, wave } from '../src/physics.ts';
 import { ZOO } from '../src/zoo.ts';
 
 // n (cm⁻³), T (eV), ωpe (1/s), λD (cm), nλD³, ν_ei (1/s)
@@ -105,6 +105,22 @@ describe('magnetic field', () => {
     expect((gyroradius(1, 1.00728 * AMU, 1e-4) * 100) / 102).toBeCloseTo(1, 2);
     // NRL: β = 4.03×10⁻¹¹ nT/B² for one species, in cm⁻³, eV and gauss
     expect(magnetics(1e20, 1e4, 5, { name: 'H', A: 1, Z: 1, T: 0 }).beta / ((4.03e-11 * 1e14 * 1e4) / 5e4 ** 2)).toBeCloseTo(1, 2);
+  });
+});
+
+describe('ionised share of hydrogen', () => {
+  it('matches a textbook case and the equation it solves', () => {
+    // half ionised near 9,600 K at an electron pressure of 20 N/m² (Carroll & Ostlie, Modern Astrophysics, sec. 8.1)
+    const T = 9600 / 11604.518, ne = 20 / (T * 1.602176634e-19);
+    expect(ionised(T, 2 * ne)).toBeCloseTo(0.5, 1);
+    for (const K of [3000, 8000, 12000, 30000]) {
+      const x = ionised(K / 11604.518, 1e20), rhs = (2.4146830e21 * K ** 1.5 * Math.exp(-157887.5 / K)) / 1e20;
+      expect(x ** 2 / (1 - x) / rhs, `${K} K`).toBeCloseTo(1, 2);
+    }
+  });
+  it('rises with temperature and falls with density', () => {
+    expect(ionised(0.5, 1e20)).toBeLessThan(ionised(0.6, 1e20));
+    expect(ionised(1, 1e22)).toBeLessThan(ionised(1, 1e20));
   });
 });
 

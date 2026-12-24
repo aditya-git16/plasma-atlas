@@ -171,6 +171,21 @@ const jobs = [
     await page.locator('[data-id=neon]').click();
     assert.match(await why.textContent(), /mostly passes/);
   }),
+  visit('the basics', {}, async (page, shot) => {
+    await page.click('[data-basics]');
+    await page.waitForTimeout(1500);
+    assert.ok(await page.locator('#basics h2').evaluate((e) => Math.abs(e.getBoundingClientRect().top) < 120), 'the link scrolls there');
+    const drawn = () => page.locator('[data-basic]').evaluateAll((all) => all.filter((c) => c.getBoundingClientRect().top < innerHeight).map((c) => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.reduce((a, v, i) => (a + v * (i % 9973)) % 1e9, 0)));
+    const one = await drawn();
+    await page.waitForTimeout(400);
+    const two = await drawn();
+    assert.ok(one.length >= 3 && one.every((v, i) => v > 0 && v !== two[i]), 'the drawings are drawn, and move');
+    await shot('basics');
+    await page.click('[data-start-tour]');
+    await page.waitForTimeout(1500);
+    assert.equal(await title(page), 'A gas that has come apart');
+    assert.equal(await page.evaluate(() => scrollY), 0, 'the tour starts at the map');
+  }),
   visit('old links to paths open the plain map', { hash: '#path=tokamak' }, async (page) => {
     assert.ok(await page.locator('[data-panel]').isHidden());
     assert.equal((await hiddenNames(page)).length, 0);

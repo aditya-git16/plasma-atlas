@@ -4,14 +4,14 @@ import { compute, fmtFreq, fmtTemp, sci, wave, WAVE_RANGE, WAVES, E, type Plasma
 import { explain, shares, type Explained } from './explain.ts';
 import { byId, ZOO } from './zoo.ts';
 
-const INK = '#111', GREY = '#6b6b6b', PALE = '#cfcfcf', HEAT = '#d9661a', BLUE = '#2f74d8', TINT = '#8a4df0';
+export const INK = '#111', GREY = '#6b6b6b', PALE = '#cfcfcf', HEAT = '#d9661a', BLUE = '#2f74d8', TINT = '#8a4df0';
 const TAU = Math.PI * 2;
-const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
-const ease = (x: number) => { const k = clamp(x); return k * k * (3 - 2 * k); };
+export const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+export const ease = (x: number) => { const k = clamp(x); return k * k * (3 - 2 * k); };
 /** repeatable random number for thing i */
-const rnd = (i: number, k = 0) => { const s = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return s - Math.floor(s); };
+export const rnd = (i: number, k = 0) => { const s = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return s - Math.floor(s); };
 /** back and forth between 0 and 1 */
-const tri = (x: number) => 1 - Math.abs((((x % 2) + 2) % 2) - 1);
+export const tri = (x: number) => 1 - Math.abs((((x % 2) + 2) % 2) - 1);
 
 interface Text { at?: CanvasTextAlign; col?: string; bold?: boolean; size?: number }
 export class Pen {
@@ -235,6 +235,29 @@ const of = (id: string) => byId.get(id)!;
 const tintOf = (id: string) => of(id).tint[1]!;
 const now = (t: number, every: number) => (t % every) / every;
 
+/** Electrons gathering round a charge, in a strip 168 px high. */
+export function drawShield(p: Pen, t: number) {
+  const cx = p.w * 0.36, cy = 84, R = 44;
+  p.box(0, 0, p.w, 168, TINT, 0.07);
+  for (let i = 0; i < 26; i++) {
+    const x = rnd(i, 3) * p.w, y = rnd(i, 4) * 164 + 2;
+    if (Math.hypot(x - cx, y - cy) > R * 0.9) p.ion(x, y, 4.5);
+  }
+  // free electrons everywhere, and extra ones close to the charge
+  for (let i = 0; i < 64; i++) {
+    const near = i < 26, a = rnd(i, 1) * TAU + t * (near ? 0.9 : 0.12) * (rnd(i, 5) - 0.5) * 3, r = near ? 15 + 34 * rnd(i, 2) ** 1.5 * ease(t / 1.6) + 90 * (1 - ease(t / 1.6)) : 0;
+    const x = near ? cx + r * Math.cos(a) : ((rnd(i, 6) + t * 0.03 * (rnd(i, 7) - 0.5) + 1) % 1) * p.w, y = near ? cy + r * Math.sin(a) : ((rnd(i, 8) + t * 0.05 * (rnd(i, 9) - 0.5) + 1) % 1) * 164 + 2;
+    p.electron(x, clamp(y, 3, 165), TINT, 2.6);
+  }
+  p.dot(cx, cy, 12, INK);
+  p.line(cx - 5, cy, cx + 5, cy, '#fff', 2);
+  p.line(cx, cy - 5, cx, cy + 5, '#fff', 2);
+  p.ring(cx, cy, R, INK, 1.4, [5, 4]);
+  p.arrow(cx, cy, cx + R, cy, INK, 1.4, 7);
+  p.text('Debye length', cx + R + 8, cy, { bold: true });
+  return { cx, R };
+}
+
 // ── one drawing for each step of a tour ───────────────────────
 export const DIAGRAMS: Record<string, Diagram> = {
   ionise: {
@@ -273,24 +296,7 @@ export const DIAGRAMS: Record<string, Diagram> = {
     h: 292,
     alt: 'Electrons crowd round a positive charge. Beyond about one Debye length, the charge can hardly be felt.',
     draw(p, t) {
-      const cx = p.w * 0.36, cy = 84, R = 44;
-      p.box(0, 0, p.w, 168, TINT, 0.07);
-      for (let i = 0; i < 26; i++) {
-        const x = rnd(i, 3) * p.w, y = rnd(i, 4) * 164 + 2;
-        if (Math.hypot(x - cx, y - cy) > R * 0.9) p.ion(x, y, 4.5);
-      }
-      // free electrons everywhere, and extra ones close to the charge
-      for (let i = 0; i < 64; i++) {
-        const near = i < 26, a = rnd(i, 1) * TAU + t * (near ? 0.9 : 0.12) * (rnd(i, 5) - 0.5) * 3, r = near ? 15 + 34 * rnd(i, 2) ** 1.5 * ease(t / 1.6) + 90 * (1 - ease(t / 1.6)) : 0;
-        const x = near ? cx + r * Math.cos(a) : ((rnd(i, 6) + t * 0.03 * (rnd(i, 7) - 0.5) + 1) % 1) * p.w, y = near ? cy + r * Math.sin(a) : ((rnd(i, 8) + t * 0.05 * (rnd(i, 9) - 0.5) + 1) % 1) * 164 + 2;
-        p.electron(x, clamp(y, 3, 165), TINT, 2.6);
-      }
-      p.dot(cx, cy, 12, INK);
-      p.line(cx - 5, cy, cx + 5, cy, '#fff', 2);
-      p.line(cx, cy - 5, cx, cy + 5, '#fff', 2);
-      p.ring(cx, cy, R, INK, 1.4, [5, 4]);
-      p.arrow(cx, cy, cx + R, cy, INK, 1.4, 7);
-      p.text('Debye length', cx + R + 8, cy, { bold: true });
+      const { cx, R } = drawShield(p, t);
       // how strongly the charge is felt, on the same scale as the drawing above
       const base = 268, x = (r: number) => cx + r * R, v = (r: number) => 24 / r;
       p.line(cx, 186, cx, base, PALE);

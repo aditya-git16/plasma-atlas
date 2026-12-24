@@ -10,6 +10,15 @@ export const C = 299792458; // m/s
 export const MU0 = 1.25663706212e-6; // H/m
 export const AMU = 1.6605390666e-27; // kg
 
+/**
+ * Share of hydrogen that is ionised in thermal equilibrium at T (eV), with n atoms and ions together per m³:
+ * the Saha equation x²/(1 − x) = (1/n) (mₑT / 2πħ²)^{3/2} e^{−13.6 eV/T}, counting the ground state only.
+ */
+export function ionised(T: number, n: number): number {
+  const s = (((ME * T * E) / (2 * Math.PI * HBAR ** 2)) ** 1.5 * Math.exp(-13.605693 / T)) / n;
+  return 2 / (1 + Math.sqrt(1 + 4 / s)); // the positive root, in a form that does not lose digits
+}
+
 export interface PlasmaInput {
   /** electron density, m⁻³ */
   n: number;

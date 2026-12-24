@@ -2,6 +2,7 @@
 import './style.css';
 import { createMap, waveColour, type PlasmaMap } from './scene.ts';
 import { ownLive, ownPanel, ownText, specimenPanel, tourPanel, wavesPanel, whyText, whyTitle, type Own } from './panel.ts';
+import { BASICS } from './basics.ts';
 import { DIAGRAMS, show, slab, sweep, type Diagram } from './diagrams.ts';
 import { explain } from './explain.ts';
 import { byId, ZOO, type Group, type Specimen } from './zoo.ts';
@@ -437,6 +438,20 @@ dialog.querySelectorAll<HTMLElement>('[data-save]').forEach((b) =>
     c.toBlob((p) => p && save(p, 'plasma-map.png'));
   }),
 );
+
+// ── the basics below the map ──────────────────────────────────
+for (const b of BASICS) show(document.querySelector<HTMLCanvasElement>(`[data-basic="${b.id}"]`)!, b.art);
+const glide = (el: Element) => el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+// handled here so that following it does not reset the map, as a new address would
+document.querySelector('[data-basics]')!.addEventListener('click', (e) => {
+  e.preventDefault();
+  glide(document.querySelector('#basics')!);
+});
+document.querySelector('[data-start-tour]')!.addEventListener('click', (e) => {
+  e.preventDefault();
+  goTour(TOURS[0]!, 0);
+  glide(document.body);
+});
 
 // ── start ─────────────────────────────────────────────────────
 try {

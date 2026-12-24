@@ -14,6 +14,7 @@ Click a plasma to see its numbers and compare it with the last one you opened. C
 
 - **Wave** shines anything from radio to X-rays through every plasma and shows whether it passes, reflects or is absorbed. On the floor, a dotted wave runs up to the density where it must stop, stretching as it gets there. Click a plasma to see why: three questions, answered with its own numbers, and what every other wave would do. **How waves work** gives the general theory.
 - **Tours** are three short guided walks with an animated drawing for every step: what makes a plasma, why radio goes silent, and three ways to fusion.
+- **What is a plasma?**, below the map, covers the basics in six short cards with small animations: how a gas is ionised, how much of it, and why it acts as one.
 - **Figure** saves the flat map as SVG or PNG, with up to five of your own plasmas on it.
 - **Copy link** reopens the same view. `#tokamak` opens one plasma; `#show=space&height=field`, `#wave=6` and `#tour=radio.3` work too.
 
@@ -44,6 +45,7 @@ npm run dev
 | `src/panel.ts` | The numbers beside the map |
 | `src/explain.ts` | Why a wave passes, bounces or is absorbed in a given plasma |
 | `src/diagrams.ts` | The animated drawings beside the map |
+| `src/basics.ts` | The "What is a plasma?" cards |
 | `src/tours.ts` | The guided tours |
 | `src/figure.ts` | The figure for papers and slides |
 | `src/state.ts` | Links that reopen a view |
