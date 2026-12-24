@@ -102,6 +102,19 @@ const jobs = [
     await page.click('[data-mode=wave]');
     assert.equal(await fate('ionosphere'), '', 'switched off again');
   }),
+  visit('wave on a phone', { hash: '#wave=9.38', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }, async (page, shot) => {
+    assert.deepEqual(await hiddenNames(page), [], 'every plasma is named');
+    const under = await page.evaluate(() => {
+      const c = document.querySelector('.ticks .cutoff').getBoundingClientRect();
+      const hits = [...document.querySelectorAll('.labels button')].filter((e) => {
+        const b = e.getBoundingClientRect();
+        return b.left < c.right && b.right > c.left && b.top < c.bottom && b.bottom > c.top;
+      });
+      return c.width > 0 ? hits.map((e) => e.dataset.id) : ['no cutoff label'];
+    });
+    assert.deepEqual(under, [], 'the cutoff covers no name');
+    await shot('wave-phone');
+  }),
   visit('height and filter', {}, async (page, shot) => {
     await page.selectOption('[data-height]', 'field');
     await page.selectOption('[data-show]', 'fusion');

@@ -440,6 +440,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
   for (let k = -1; k <= 4; k++) fixed.push(tick(fmtTemp(10 ** k), 'tick', X0, wz(k), -100, -50));
   fixed.push(tick('Electron density, per m³', 'axis', 0, ZF, -50, 150));
   const cutTick = tick('', 'cutoff', 0, ZF, 0, 0);
+  let cutWidth = 0; // measured again whenever its words change
   fixed.push(tick('Electron\ntemperature', 'axis', X0, wz(0.5), -155, -50));
   fixed.push(tick('Not a normal plasma: fewer than one electron per Debye sphere', 'region', wx(28.6), wz(-0.45), -50, -50));
   fixed.push(tick('Quantum electrons', 'region', wx(31.6), wz(0.75), -50, -50));
@@ -799,6 +800,12 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     // plasma names: nearest first, and a name gives way if it would cover another
     const taken: [number, number, number, number][] = [];
     const right = W - cover.w;
+    cutTick.el.hidden = !gate.visible;
+    if (gate.visible) {
+      const q = project(cutTick.at);
+      cutWidth ||= cutTick.el.offsetWidth;
+      if (q.ok) taken.push([q.x - 3, q.y - 1, q.x + cutWidth + 3, q.y + 19]); // names keep clear of the cutoff
+    }
     const discs = items.filter((it) => it.fade > 0.5).map((it) => {
       const q = project(it.root.position);
       return { it, x: q.x, y: q.y, r: ((SIZE * H) / 2 / Math.tan(13 * DEG) / camera.position.distanceTo(it.root.position)) * 1.05 };
@@ -831,7 +838,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
         return c + (i === it.slot ? -0.35 : 0); // staying put is worth something, or names flicker as the map turns
       };
       let p = above, slot = 0, best = Infinity;
-      for (let i = 0; i <= SPOTS.length + 14; i++) {
+      for (let i = 0; i <= SPOTS.length + 26; i++) {
         const q = place_(i);
         if (!q.free || !q.ok) continue;
         const c = cost(i, q);
@@ -851,7 +858,6 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     }
     const hush = selected ? 'hush' : '';
     if (ticks.dataset.state !== hush) ticks.dataset.state = hush;
-    cutTick.el.hidden = !gate.visible;
     for (const t of [...fixed, ...lensTicks, ...stopTicks, cutTick]) {
       const p = project(t.at);
       if (path && t.el.className === 'region') p.ok = false;
@@ -963,6 +969,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
         gateMat.uniforms.uCol!.value.set(col);
         (gateFoot.material as THREE.MeshBasicMaterial).color.set(col);
         cutTick.el.textContent = `cutoff: ${sci(nc)} per m³`;
+        cutWidth = 0;
         for (const it of items) {
           const w = wave(f, compute(it.s), it.s.L);
           it.fate = { t: Math.sqrt(w.T), r: Math.sqrt(w.R) };
