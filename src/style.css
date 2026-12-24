@@ -1,0 +1,493 @@
+/* White page, black ink, colour only in the plasma. */
+:root {
+  --accent: #1549a1;
+  color-scheme: light;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  background: #fff;
+  color: #222;
+  font: 16px/1.6 Arial, Helvetica, sans-serif;
+}
+h1 {
+  font-size: 26px;
+  line-height: 1.25;
+}
+h2 {
+  font-size: 20px;
+  line-height: 1.25;
+}
+a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+.site {
+  height: 48px;
+  margin: 0 24px;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #ddd;
+  font-size: 15px;
+}
+.site a {
+  text-decoration: none;
+}
+
+/* below the map */
+.notes {
+  max-width: 728px;
+  margin: 0 auto;
+  padding: 24px 24px 56px;
+}
+.notes h2 {
+  margin: 36px 0 10px;
+}
+.notes p {
+  margin: 0 0 16px;
+}
+.notes math {
+  font-size: 1.15em;
+}
+.notes .formula {
+  overflow-x: auto;
+  margin: 0 0 24px;
+}
+.notes table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.notes :is(th, td) {
+  padding: 5px 14px 5px 0;
+  border-bottom: 1px solid #ddd;
+  text-align: left;
+}
+
+/* the map */
+.plasma {
+  position: relative;
+  height: calc(100svh - 48px);
+  min-height: 460px;
+  overflow: hidden;
+  background: #fff;
+  color: #111;
+  line-height: 1.4;
+}
+.plasma canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  outline: none;
+}
+.plasma :is(.ticks, .labels) {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.plasma .ticks span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #555;
+  transition: opacity 0.4s;
+}
+.plasma .ticks .axis {
+  white-space: pre;
+  line-height: 1.2;
+  font-size: 13px;
+  font-weight: 700;
+  color: #111;
+}
+.plasma .ticks .contour {
+  text-align: center;
+}
+.plasma .ticks .region {
+  background: #fff;
+  padding: 1px 6px;
+  color: #333;
+  white-space: normal;
+  width: max-content;
+  max-width: 190px;
+  text-align: center;
+}
+.plasma .ticks[data-state='hush'] span {
+  opacity: 0;
+}
+.plasma .labels button {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: auto;
+  font-size: 13px;
+  line-height: 1.25;
+  padding: 2px 4px;
+  white-space: nowrap;
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff;
+}
+.plasma .labels small {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  translate: -50% 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.35;
+  padding: 4px 8px;
+  background: #fff;
+  border: 1px solid #111;
+  text-shadow: none;
+}
+.plasma .labels .on {
+  z-index: 2;
+  font-weight: 700;
+}
+.plasma:not([data-open]) .labels .on small {
+  display: block;
+}
+.plasma .cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  white-space: pre;
+  font-size: 12px;
+  padding: 4px 8px;
+  background: #fff;
+  border: 1px solid #111;
+}
+.plasma .intro {
+  position: absolute;
+  top: 20px;
+  left: 24px;
+  max-width: 330px;
+  pointer-events: none;
+  transition: opacity 0.3s;
+}
+.plasma .intro h1 {
+  margin: 0 0 6px;
+}
+.plasma .intro p {
+  margin: 0;
+  font-size: 14px;
+  color: #444;
+}
+.plasma .intro .axes {
+  display: none;
+}
+.plasma .bar {
+  position: absolute;
+  left: 24px;
+  bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 32px;
+  font-size: 14px;
+  background: rgb(255 255 255 / 0.88);
+  box-shadow: 0 0 0 8px rgb(255 255 255 / 0.88);
+}
+.plasma .bar > div {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+.plasma .bar span {
+  color: #666;
+}
+.plasma .bar button {
+  padding: 6px 0 4px;
+  min-width: 20px;
+  border-bottom: 2px solid transparent;
+  color: #555;
+}
+.plasma .bar button:hover {
+  color: #111;
+  border-color: #ccc;
+}
+.plasma .bar button[aria-pressed='true'] {
+  color: #111;
+  border-color: #111;
+}
+
+.plasma .panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 352px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #fff;
+  border-left: 1px solid #111;
+  padding: 20px 24px 28px;
+  font-size: 14px;
+}
+.plasma .close {
+  position: sticky;
+  top: 0;
+  float: right;
+  width: 32px;
+  height: 32px;
+  margin: -6px -10px 0 8px;
+  background: #fff;
+  font-size: 24px;
+  line-height: 1;
+}
+.plasma .panel h2 {
+  font-size: 20px;
+  margin: 0 0 6px;
+  outline: none;
+}
+.plasma .panel h3 {
+  font-size: 14px;
+  margin: 22px 0 8px;
+}
+.plasma .panel p {
+  margin: 0 0 10px;
+}
+.plasma .panel .note,
+.plasma .panel .versus {
+  font-size: 13px;
+  color: #555;
+}
+.plasma .panel .versus {
+  text-align: right;
+  margin: 18px 0 0;
+}
+.plasma .panel small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: #666;
+}
+.plasma .panel dl,
+.plasma .panel dd {
+  margin: 0;
+}
+.plasma .given {
+  display: grid;
+  grid-template-columns: 124px 76px 1fr;
+  gap: 12px;
+  padding: 6px 0 14px;
+}
+.plasma .given dt {
+  font-size: 12px;
+  color: #666;
+}
+.plasma .given dd {
+  font-weight: 700;
+  max-width: 112px;
+}
+.plasma .nums {
+  margin-top: 6px !important;
+  border-top: 1px solid #111;
+}
+.plasma .nums > div {
+  display: flex;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid #ddd;
+}
+.plasma .nums dt {
+  flex: 1;
+}
+.plasma .nums dd {
+  font-weight: 700;
+  white-space: nowrap;
+}
+.plasma .nums .ratio {
+  font-weight: 400;
+  color: #555;
+  min-width: 62px;
+  text-align: right;
+}
+.plasma .ladder {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 6px 14px;
+  align-items: center;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+.plasma .ladder span:nth-child(3n) {
+  text-align: right;
+}
+.plasma .track {
+  position: relative;
+  height: 1px;
+  background: #bbb;
+}
+.plasma .track i {
+  position: absolute;
+  top: -4px;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  border: 1.5px solid #111;
+  border-radius: 50%;
+  background: #fff;
+}
+.plasma .tests,
+.plasma .src {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 10px;
+}
+.plasma .tests li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 12px;
+}
+.plasma .tests small {
+  grid-column: 1;
+}
+.plasma .tests .no {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+.plasma .link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-align: left;
+}
+.plasma .step {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid #111;
+}
+.plasma .step button:last-child {
+  text-align: right;
+}
+.plasma .own label {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+.plasma .own output {
+  font-weight: 700;
+}
+.plasma .own input {
+  width: 100%;
+  margin: 6px 0 0;
+  accent-color: #111;
+}
+.plasma .fail {
+  position: absolute;
+  top: 45%;
+  left: 24px;
+  max-width: 420px;
+}
+.plasma[data-failed] :is(canvas, .ticks, .labels, .bar) {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .plasma .intro {
+    top: 12px;
+    left: 18px;
+    right: 18px;
+    max-width: none;
+  }
+  .plasma .intro p {
+    font-size: 13px;
+  }
+  .plasma .bar {
+    left: 18px;
+    right: 18px;
+    bottom: 8px;
+    gap: 0 22px;
+    font-size: 13px;
+  }
+  .plasma .bar > div {
+    gap: 18px;
+  }
+  .plasma .bar span,
+  .plasma .ticks :is(.contour, .region, .axis),
+  .plasma[data-flat] .intro p:not(.axes) {
+    display: none;
+  }
+  .plasma:not([data-flat]) .intro .in-3d,
+  .plasma[data-flat] .intro .in-2d {
+    display: block;
+    margin-top: 4px;
+  }
+  .plasma .bar button {
+    padding-block: 9px 6px;
+    white-space: nowrap;
+  }
+  .plasma .ticks span {
+    font-size: 11px;
+  }
+  .plasma .labels button {
+    font-size: 12px;
+  }
+  .plasma .panel {
+    top: auto;
+    left: 0;
+    width: auto;
+    height: 54%;
+    border-left: 0;
+    border-top: 1px solid #111;
+    padding: 16px 18px 24px;
+  }
+}
+.plasma[data-open] .intro,
+.plasma[data-flat] .intro p:not(.axes) {
+  opacity: 0;
+}
+@media print {
+  .plasma {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  h1 {
+    font-size: 24px;
+  }
+  .site {
+    margin: 0 18px;
+  }
+  .notes {
+    padding-inline: 18px;
+  }
+}

@@ -1,0 +1,35 @@
+// The parts of the page that come from the data. vite.config.ts writes them into index.html at build time,
+// so the names, the table and the equations are there even without JavaScript or WebGL.
+import katex from 'katex';
+import { compute, fmtFreq, fmtLength, fmtTemp, sci } from './physics.ts';
+import { ZOO } from './zoo.ts';
+
+const labels = ZOO.map(
+  (s) =>
+    `<button type="button" data-id="${s.id}">${s.name}<small>${sci(s.n)} per m³, ${fmtTemp(s.T)}<br>Debye length ${fmtLength(compute(s).debye)}</small></button>`,
+).join('');
+
+const heads = ['Plasma', 'Density (m⁻³)', 'Temperature', 'Size', 'Debye length', 'Plasma frequency', 'N<sub>D</sub>', 'Collisions (s⁻¹)'];
+const rows = ZOO.map((s) => {
+  const p = compute(s);
+  return [s.name, sci(s.n), fmtTemp(s.T), fmtLength(s.L), fmtLength(p.debye), fmtFreq(p.fp), sci(p.nd), sci(p.nu)];
+});
+const table = `<table>
+<thead><tr>${heads.map((h) => `<th>${h}</th>`).join('')}</tr></thead>
+<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('\n')}</tbody>
+</table>`;
+
+const formulas = [
+  ['Debye length: how far a charge can be felt before other charges hide it.', String.raw`\lambda_D = \sqrt{\frac{\varepsilon_0 T_e}{n_e e^2}}`],
+  ['Plasma frequency: how fast the electrons swing back after a push.', String.raw`\omega_p = \sqrt{\frac{n_e e^2}{\varepsilon_0 m_e}}, \qquad f_p = \frac{\omega_p}{2\pi}`],
+  ['Electrons in a Debye sphere: how many take part in hiding one charge.', String.raw`N_D = \tfrac{4}{3}\pi\, n_e \lambda_D^3`],
+  [
+    'Collision rate, in s⁻¹: first with ions (density per cm³, temperature in eV), then with neutral gas where there is any (SI units).',
+    String.raw`\nu = 2.91\times10^{-6}\, \frac{Z\, n_e \ln\Lambda}{T_e^{3/2}} \;+\; n_g\, \sigma\, \bar v_e`,
+  ],
+]
+  .map(([say, tex]) => `<p>${say}</p><div class="formula">${katex.renderToString(tex!, { displayMode: true, output: 'mathml' })}</div>`)
+  .join('\n');
+
+export const fillPage = (html: string) =>
+  html.replace('<!--labels-->', () => labels).replace('<!--table-->', () => table).replace('<!--formulas-->', () => formulas);
