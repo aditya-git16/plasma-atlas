@@ -6,6 +6,9 @@ export const EPS0 = 8.8541878128e-12; // F/m
 export const ME = 9.1093837015e-31; // kg
 export const HBAR = 1.054571817e-34; // J s
 export const EV_TO_K = 11604.518;
+export const C = 299792458; // m/s
+export const MU0 = 1.25663706212e-6; // H/m
+export const AMU = 1.6605390666e-27; // kg
 
 export interface PlasmaInput {
   /** electron density, m⁻³ */
@@ -78,6 +81,167 @@ export function compute({ n, T, L, Z = 1, gas }: PlasmaInput): PlasmaParams {
   };
 }
 
+// ── magnetic field ────────────────────────────────────────────
+
+/** The main ion. T is its temperature in eV or, for a beam, the energy it has been given. */
+export interface Ion {
+  name: string;
+  /** mass in atomic mass units, and charge */
+  A: number;
+  Z: number;
+  T: number;
+  beam?: boolean;
+}
+export interface Magnetics {
+  electron: number; // gyroradius, m
+  ion: number; // gyroradius, m
+  beta: number; // plasma pressure over magnetic pressure
+}
+/** Gyroradius r = √(T m / e) / (Z B), with the thermal speed √(T/m) used by the NRL formulary. */
+export const gyroradius = (T: number, m: number, B: number, Z = 1) => Math.sqrt((T * m) / E) / (Z * B);
+export function magnetics(n: number, T: number, B: number, ion: Ion): Magnetics {
+  const beam = ion.beam ? Math.SQRT2 : 1; // a beam of energy E moves at √(2E/m)
+  return {
+    electron: gyroradius(T, ME, B),
+    ion: gyroradius(ion.T, ion.A * AMU, B, ion.Z) * beam,
+    beta: (n * E * (T + (ion.beam ? 0 : ion.T / ion.Z)) * 2 * MU0) / B ** 2,
+  };
+}
+
+// ── what a wave does ──────────────────────────────────────────
+
+export type Fate = 'passes' | 'reflects' | 'absorbed';
+export interface Wave {
+  /** shares of the wave's power that pass, bounce back and are absorbed; they add up to 1 */
+  T: number;
+  R: number;
+  A: number;
+  fate: Fate;
+}
+/** Density at which the plasma frequency equals the wave's: n_c = ε₀mₑω²/e². */
+export const cutoffDensity = (f: number) => (EPS0 * ME * (2 * Math.PI * f) ** 2) / (E * E);
+
+/**
+ * A wave of frequency f (Hz) meets a flat, even sheet of plasma of thickness L, head on. The sheet is a Drude
+ * medium, ε = 1 − ωp²/(ω(ω + iν)), and both faces reflect. Magnetic field, spectral lines, scattering and the
+ * real shape are left out, so this says what the free electrons do and nothing more.
+ */
+export function wave(f: number, { omega, nu }: Pick<PlasmaParams, 'omega' | 'nu'>, L: number): Wave {
+  const w = 2 * Math.PI * f, k = w / C;
+  const x = (omega / w) ** 2, g = nu / w;
+  // ε − 1, kept separate because it can be as small as 10⁻²⁰
+  const dr = -x / (1 + g * g), ei = (x * g) / (1 + g * g);
+  const er = 1 + dr, size = Math.hypot(er, ei);
+  // refractive index m = a + ib, written so that a tiny b is not lost
+  let a: number, b: number;
+  if (er > 0) {
+    a = Math.sqrt((size + er) / 2);
+    b = ei / (2 * a);
+  } else {
+    b = Math.sqrt((size - er) / 2);
+    a = ei / (2 * b);
+  }
+  // reflection at one face, r = (1 − m)/(1 + m) = −(ε − 1)/(1 + m)²
+  const pr = (1 + a) ** 2 - b * b, pi = 2 * (1 + a) * b, pp = pr * pr + pi * pi;
+  const rr = -(dr * pr + ei * pi) / pp, ri = -(ei * pr - dr * pi) / pp;
+  const R1 = rr * rr + ri * ri, fade = Math.exp(-2 * b * k * L);
+  let T: number, R: number;
+  if (a * k * L > Math.PI / 2) {
+    // many wavelengths thick: the ripples from the two faces average out, so powers add instead of amplitudes
+    const d = 1 - (R1 * fade) ** 2;
+    T = d > 1e-15 ? ((1 - R1) ** 2 * fade) / d : 0;
+    R = d > 1e-15 ? R1 + ((1 - R1) ** 2 * R1 * fade * fade) / d : 1;
+  } else {
+    // thin: add the amplitudes. t = (1 − r²)q/(1 − r²q²), R from r(1 − q²)/(1 − r²q²), q = exp(imkL)
+    const s = Math.exp(-b * k * L), c = Math.cos(a * k * L) * s, d = Math.sin(a * k * L) * s;
+    const r2r = rr * rr - ri * ri, r2i = 2 * rr * ri, q2r = c * c - d * d, q2i = 2 * c * d;
+    const nr = 1 - (r2r * q2r - r2i * q2i), ni = -(r2r * q2i + r2i * q2r), nn = nr * nr + ni * ni;
+    T = (((1 - r2r) ** 2 + r2i * r2i) * s * s) / nn;
+    R = (R1 * ((1 - q2r) ** 2 + q2i * q2i)) / nn;
+  }
+  T = Math.min(1, Math.max(0, T));
+  R = Math.min(1 - T, Math.max(0, R));
+  const A = Math.max(0, 1 - T - R);
+  return { T, R, A, fate: T >= R && T >= A ? 'passes' : R >= A ? 'reflects' : 'absorbed' };
+}
+export const WAVE_RANGE = [5, 18.6] as const; // log₁₀ of Hz
+export const WAVES: { name: string; f: number }[] = [
+  { name: 'AM radio', f: 1e6 },
+  { name: 'FM radio', f: 1e8 },
+  { name: 'Wi-Fi', f: 2.4e9 },
+  { name: 'Satellite', f: 3e10 },
+  { name: 'CO₂ laser', f: C / 10.6e-6 },
+  { name: 'Green laser', f: C / 532e-9 },
+  { name: 'EUV', f: C / 13.5e-9 },
+  { name: 'X-ray', f: 2.418e18 }, // 10 keV
+];
+/** What people call this part of the spectrum. */
+export function band(f: number): string {
+  const nm = (C / f) * 1e9;
+  if (f < 3e5) return 'long-wave radio';
+  if (f < 3e6) return 'AM radio';
+  if (f < 3e7) return 'short-wave radio';
+  if (f < 3e8) return 'FM radio and TV';
+  if (f < 3e11) return 'microwaves';
+  if (nm > 750) return 'infrared';
+  if (nm > 380) return 'visible light';
+  if (nm > 121) return 'ultraviolet';
+  if (nm > 10) return 'extreme ultraviolet';
+  return 'X-rays';
+}
+
+// ── what height can stand for ─────────────────────────────────
+
+export interface HeightAxis {
+  name: string;
+  /** what the floor and one tick mean, in words */
+  say: string;
+  /** log₁₀ of the quantity; null when there is none to show */
+  value: (s: PlasmaInput & { B?: number }, p: PlasmaParams) => number | null;
+  format: (v: number) => string;
+  floor: number;
+  top: number;
+  /** a value worth marking on the way up */
+  mark?: number;
+}
+export const HEIGHTS = {
+  debye: {
+    name: 'Debye lengths across',
+    say: 'Height is how many Debye lengths fit across. On the floor, a thing stops being a plasma.',
+    value: (_, p) => Math.log10(p.sizeRatio),
+    format: (v) => `${sci(v)} Debye lengths across`,
+    floor: 0,
+    top: 20,
+  },
+  pressure: {
+    name: 'Electron pressure',
+    say: 'Height is the pressure of the electrons alone. One atmosphere is 10⁵ Pa.',
+    value: (s) => Math.log10(s.n * s.T * E),
+    format: (v) => `${sci(v)} Pa from electrons`,
+    floor: -13,
+    top: 17,
+    mark: 5,
+  },
+  collisions: {
+    name: 'Collisions across',
+    say: 'Height is how often an electron collides while crossing. Below the ring, it usually crosses without hitting anything.',
+    value: (s, p) => Math.log10(s.L / p.mfp),
+    format: (v) => `${sci(v)} collisions across`,
+    floor: -5,
+    top: 21,
+    mark: 0,
+  },
+  field: {
+    name: 'Magnetic field',
+    say: 'Height is magnetic field strength. Plasmas on the floor are ones where no field is given.',
+    value: (s) => (s.B ? Math.log10(s.B) : null),
+    format: (v) => fmtField(v),
+    floor: -11,
+    top: 1,
+  },
+} as const satisfies Record<string, HeightAxis>;
+export type HeightKey = keyof typeof HEIGHTS;
+
 /** Every map quantity is a power law, so log₁₀q = a·log₁₀n + b·log₁₀T + c: straight lines on the map. */
 export const LENSES = {
   debye: { a: -0.5, b: 0.5, c: Math.log10(debyeLength(1, 1)) },
@@ -135,6 +299,15 @@ export const fmtFreq = (hz: number) =>
     [1e3, 'kHz'],
     [1, 'Hz'],
   ]);
+export const fmtField = (B: number) =>
+  scaled(B, [
+    [1, 'T'],
+    [1e-3, 'mT'],
+    [1e-6, 'µT'],
+    [1e-9, 'nT'],
+    [1e-12, 'pT'],
+  ]);
+export const fmtShare = (x: number) => (x > 0.995 && x < 1 ? '>99%' : x > 0 && x < 0.005 ? '<1%' : `${Math.round(x * 100)}%`);
 export const fmtTemp = (eV: number) => (eV < 999.5 ? `${eV >= 100 ? Math.round(Number(eV.toPrecision(2))) : sig2(eV)} eV` : scaled(eV, [[1e3, 'keV']]));
 export const fmtKelvin = (eV: number) => {
   const K = eV * EV_TO_K;

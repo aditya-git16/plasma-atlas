@@ -1,7 +1,7 @@
 // The map's physics, checked against the NRL Plasma Formulary table "Approximate Magnitudes in Some Typical
 // Plasmas" (2016, p. 40). That table is rounded to one digit, so agreement is checked to within its rounding.
 import { describe, expect, it } from 'vitest';
-import { compute, debyeLength, debyeNumber, LENSES, plasmaOmega, fmtFreq, fmtKelvin, fmtLength, fmtTemp, sci } from '../src/physics.ts';
+import { AMU, C, compute, cutoffDensity, debyeLength, debyeNumber, LENSES, plasmaOmega, fmtFreq, fmtKelvin, fmtLength, fmtTemp, gyroradius, magnetics, ME, sci, wave } from '../src/physics.ts';
 import { ZOO } from '../src/zoo.ts';
 
 // n (cm⁻³), T (eV), ωpe (1/s), λD (cm), nλD³, ν_ei (1/s)
@@ -62,6 +62,49 @@ describe('plasma parameters', () => {
     expect([2e17, 1.496e11, 4, 0.0053].map(fmtLength)).toEqual(['21 light-years', '1 AU', '4 m', '5.3 mm']);
     expect(fmtKelvin(3)).toBe('35,000 K');
     expect(fmtKelvin(23000)).toBe('270 million K');
+  });
+});
+
+describe('waves', () => {
+  const still = (omega: number, nu = 0) => ({ omega, nu });
+  it('puts the cutoff where the plasma frequency equals the wave', () => {
+    for (const f of [1e6, 2.4e9, 5.6e14]) expect(plasmaOmega(cutoffDensity(f)) / (2 * Math.PI * f)).toBeCloseTo(1, 9);
+    expect(cutoffDensity(1e6)).toBeCloseTo(1.24e10, -8);
+  });
+  it('shares out all of the power, at any setting', () => {
+    for (const s of ZOO)
+      for (let k = 5; k <= 18.6; k += 0.1) {
+        const w = wave(10 ** k, compute(s), s.L);
+        for (const x of [w.T, w.R, w.A]) expect(x).toBeGreaterThanOrEqual(0);
+        expect(w.T + w.R + w.A).toBeCloseTo(1, 9);
+      }
+  });
+  it('matches the known answer for a thin sheet: T = 1/(1 + (ωp²L/2ωc)²)', () => {
+    const omega = 1e10, L = 1e-5; // far thinner than the skin depth, 3 cm
+    for (const w of [1e5, 1e6, 1e7, 1e8]) {
+      const x = (omega ** 2 * L) / (2 * w * C);
+      expect(wave(w / (2 * Math.PI), still(omega), L).T).toBeCloseTo(1 / (1 + x * x), 3);
+    }
+  });
+  it('matches tunnelling through a sheet with no collisions: T = 1/(1 + ((k² + κ²)/2kκ · sinh κL)²)', () => {
+    const omega = 2e10, w = 1e10, L = 0.02, k = w / C, q = Math.sqrt(omega ** 2 - w ** 2) / C;
+    const want = 1 / (1 + (((k * k + q * q) / (2 * k * q)) * Math.sinh(q * L)) ** 2);
+    const got = wave(w / (2 * Math.PI), still(omega), L);
+    expect(got.T).toBeCloseTo(want, 9);
+    expect(got.A).toBeCloseTo(0, 9);
+  });
+  it('matches absorption in a long, thin gas: T = exp(−νωp²L/ω²c)', () => {
+    const omega = 1e9, w = 1e11, nu = 1e8, L = 5e3;
+    expect(wave(w / (2 * Math.PI), still(omega, nu), L).T).toBeCloseTo(Math.exp((-nu * omega ** 2 * L) / (w * w * C)), 3);
+  });
+});
+
+describe('magnetic field', () => {
+  it('reproduces the NRL coefficients for gyroradius and beta', () => {
+    expect(gyroradius(1, ME, 1e-4) * 100).toBeCloseTo(2.38, 2); // cm, 1 eV in 1 gauss
+    expect((gyroradius(1, 1.00728 * AMU, 1e-4) * 100) / 102).toBeCloseTo(1, 2);
+    // NRL: β = 4.03×10⁻¹¹ nT/B² for one species, in cm⁻³, eV and gauss
+    expect(magnetics(1e20, 1e4, 5, { name: 'H', A: 1, Z: 1, T: 0 }).beta / ((4.03e-11 * 1e14 * 1e4) / 5e4 ** 2)).toBeCloseTo(1, 2);
   });
 });
 
