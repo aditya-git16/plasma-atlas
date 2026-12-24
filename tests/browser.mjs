@@ -12,7 +12,7 @@ const server = await preview({ preview: { port: 4390, strictPort: false }, logLe
 const url = server.resolvedUrls.local[0];
 const gpu = process.platform === 'darwin' ? ['--use-angle=metal', '--enable-gpu'] : [];
 
-async function visit(name, { hash = '', args = gpu, ...context }, use) {
+async function run(name, { hash = '', args = gpu, ...context }, use) {
   const browser = await chromium.launch({ channel: 'chrome', args });
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, ...context });
@@ -40,11 +40,12 @@ const covered = (page) =>
       .map((e) => e.textContent);
   });
 
-const checks = [
+const visit = (...job) => job;
+const jobs = [
   visit('whole map, line modes, 2D', {}, async (page, shot) => {
-    assert.equal(await page.locator('.labels button').count(), 15);
+    assert.equal(await page.locator('.labels button').count(), 21);
     await shot('map');
-    await page.click('[data-lens=frequency]');
+    await page.selectOption('[data-lens]', 'frequency');
     assert.ok(await page.getByText('100 THz', { exact: false }).count());
     await page.click('[data-view="2d"]');
     await page.waitForTimeout(1900);
@@ -82,13 +83,84 @@ const checks = [
     }),
   ),
   visit('dragging from a name selects no text', {}, async (page) => {
-    for (const start of ['[data-id=tokamak]', '.bar span']) {
+    for (const start of ['[data-id=tokamak]', '.bar label']) {
       const b = await page.locator(start).first().boundingBox();
       await page.mouse.move(b.x + 8, b.y + 8);
       await page.mouse.down();
       await page.mouse.move(700, 500, { steps: 8 });
       assert.equal(await page.evaluate(() => getSelection().toString()), '', start);
       await page.mouse.up();
+    }
+  }),
+  visit('wave', { hash: '#wave=6' }, async (page, shot) => {
+    const fate = (id) => page.locator(`[data-id=${id}] [data-fate]`).getAttribute('title');
+    assert.equal(await fate('ionosphere'), 'reflects', 'AM radio bounces off the ionosphere');
+    await shot('wave');
+    await page.getByRole('button', { name: 'FM radio' }).click();
+    assert.equal(await fate('ionosphere'), 'passes', 'FM radio goes through it');
+    assert.match(await page.locator('[data-wave-out]').textContent(), /100 MHz/);
+    await page.click('[data-mode=wave]');
+    assert.equal(await fate('ionosphere'), '', 'switched off again');
+  }),
+  visit('height and filter', {}, async (page, shot) => {
+    await page.selectOption('[data-height]', 'field');
+    await page.selectOption('[data-show]', 'fusion');
+    await page.waitForTimeout(1800);
+    assert.equal((await hiddenNames(page)).length, 18, 'only the fusion plasmas are named');
+    await shot('fusion');
+    assert.match(page.url(), /height=field&show=fusion/);
+  }),
+  visit('paths', { hash: '#path=tokamak' }, async (page, shot) => {
+    assert.match(await page.locator('[data-path-now]').textContent(), /per m³/);
+    await page.locator('[data-path-at]').fill('1');
+    assert.match(await page.locator('[data-path-now]').textContent(), /Divertor.*2 eV/);
+    await shot('path');
+  }),
+  visit('a whole tour', { hash: '#tour=radio.1' }, async (page, shot) => {
+    for (let i = 1; i < 8; i++) await page.keyboard.press('ArrowRight');
+    assert.match(await page.locator('[data-tour-count]').textContent(), /8 of 8/);
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForTimeout(1700);
+    await shot('tour');
+    await page.keyboard.press('Escape');
+    assert.ok(await page.locator('[data-tray=tour]').isHidden());
+    await page.waitForTimeout(1800);
+    assert.deepEqual(await hiddenNames(page), [], 'the whole map is back');
+  }),
+  visit('a link reopens the same view', { permissions: ['clipboard-read', 'clipboard-write'] }, async (page) => {
+    await page.mouse.move(700, 450);
+    await page.mouse.down();
+    await page.mouse.move(860, 420, { steps: 8 });
+    await page.mouse.up();
+    await page.selectOption('[data-height]', 'pressure');
+    await page.waitForTimeout(1600);
+    await page.mouse.move(700, 450);
+    await page.mouse.down();
+    await page.mouse.move(790, 430, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(1900);
+    await page.click('[data-link]');
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    const spot = () => page.locator('[data-id=tokamak]').boundingBox();
+    const before = await spot();
+    await page.goto('about:blank');
+    await page.goto(link);
+    await page.waitForTimeout(3200);
+    const after = await spot();
+    assert.ok(Math.hypot(before.x - after.x, before.y - after.y) < 25, `the tokamak is where it was (${JSON.stringify([before, after])})`);
+    assert.equal(await page.locator('[data-height]').inputValue(), 'pressure');
+  }),
+  visit('figure', { acceptDownloads: true }, async (page, shot) => {
+    await page.click('[data-figure]');
+    await page.click('[data-add]');
+    await page.locator('[data-k=name]').fill('Our <reactor>');
+    await page.locator('[data-k=n1]').fill('3e17');
+    assert.ok(await page.locator('[data-preview] text', { hasText: 'Our <reactor>' }).count());
+    await shot('figure');
+    for (const kind of ['svg', 'png']) {
+      const [file] = await Promise.all([page.waitForEvent('download'), page.click(`[data-save=${kind}]`)]);
+      assert.equal(file.suggestedFilename(), `plasma-map.${kind}`);
+      if (folder) await file.saveAs(path.join(folder, `plasma-map.${kind}`));
     }
   }),
   visit('scroll and keyboard', {}, async (page) => {
@@ -115,16 +187,22 @@ const checks = [
   }),
   visit('no WebGL', { args: ['--disable-gpu', '--disable-3d-apis'] }, async (page) => {
     assert.ok(await page.locator('[data-fail]').isVisible());
-    assert.equal(await page.locator('tbody tr').count(), 15);
+    assert.equal(await page.locator('tbody tr').count(), 21);
   }),
   visit('page without JavaScript', { javaScriptEnabled: false }, async (page, shot) => {
-    assert.equal(await page.locator('tbody tr').count(), 15);
-    assert.equal(await page.locator('.formula math').count(), 4);
+    assert.equal(await page.locator('tbody tr').count(), 21);
+    assert.equal(await page.locator('.formula math').count(), 6);
     await page.locator('.notes').scrollIntoViewIfNeeded();
     if (folder) await page.screenshot({ path: path.join(folder, 'notes.png'), fullPage: true });
   }),
 ];
-const results = await Promise.allSettled(checks);
+// eight at a time: enough to be quick, few enough that each still runs smoothly
+const results = [];
+await Promise.all(
+  Array.from({ length: 8 }, async () => {
+    for (let j; (j = jobs.shift()); ) results.push(...(await Promise.allSettled([run(...j)])));
+  }),
+);
 await server.close();
 const failed = results.filter((r) => r.status === 'rejected');
 for (const f of failed) console.error('FAILED', f.reason.message);

@@ -1,14 +1,27 @@
-// The fifteen plasmas on the map. n is electron density (m⁻³), T electron temperature (eV), L size (m).
+// The plasmas on the map. n is electron density (m⁻³), T electron temperature (eV), L size (m).
 // nRange/TRange are what the coloured pool on the floor covers. Every marker is one typical point, not a constant.
-import type { PlasmaInput } from './physics.ts';
+import type { Ion, PlasmaInput } from './physics.ts';
 
 export interface Source {
   label: string;
   url: string;
 }
+export const GROUPS = {
+  everyday: 'Everyday and nature',
+  industry: 'Industry',
+  space: 'Space',
+  fusion: 'Fusion',
+} as const;
+export type Group = keyof typeof GROUPS;
 export interface Specimen extends PlasmaInput {
   id: string;
   name: string;
+  groups: Group[];
+  /** magnetic field (T) and main ion, where a field matters and a value is known */
+  B?: number;
+  ion?: Ion;
+  /** where the field and ion values come from */
+  fieldNote?: string;
   what: string;
   /** why it sits where it does on the map */
   why: string;
@@ -37,6 +50,9 @@ export const ZOO: Specimen[] = [
     colour: 'Far too thin to see. Drawn in grey.',
     sizeOf: 'Sun to Earth',
     n: 7e6, T: 12, L: 1.496e11,
+    groups: ['space'],
+    B: 5e-9, ion: { name: 'proton', A: 1.007, Z: 1, T: 4.3 },
+    fieldNote: 'Field and proton temperature for slow wind near the Earth, from a review of space plasma physics (arXiv 2209.14545).',
     nRange: [3e6, 2e7], TRange: [7, 20],
     basis: 'measured',
     tint: ['#c9c9c9', '#8d8d8d', '#f2c14e'],
@@ -53,6 +69,7 @@ export const ZOO: Specimen[] = [
     colour: 'Pink from hydrogen, blue-green from oxygen near the stars. The eye sees it mostly as grey-green.',
     sizeOf: 'width of the nebula',
     n: 3e9, T: 0.78, L: 2e17,
+    groups: ['space'],
     nRange: [5e8, 1e10], TRange: [0.7, 0.95],
     basis: 'measured',
     tint: ['#f7a8c4', '#e8588c', '#3fbfae'],
@@ -69,6 +86,9 @@ export const ZOO: Specimen[] = [
     colour: 'True colours: green (557.7 nm) and, higher up, red (630 nm), both from oxygen atoms.',
     sizeOf: 'height of the curtain',
     n: 2e11, T: 0.1, L: 1e5, gas: { n: 2e18, sigma: 1e-19 },
+    groups: ['everyday', 'space'],
+    B: 5e-5, ion: { name: 'NO⁺ ion', A: 30, Z: 1, T: 0.05 },
+    fieldNote: 'The Earth’s own field. The ion temperature is an estimate.',
     nRange: [1.5e10, 1e12], TRange: [0.04, 0.5],
     basis: 'estimate',
     note: 'The marker is a middle value for the auroral E region. The range spans quiet night to strong precipitation.',
@@ -86,6 +106,9 @@ export const ZOO: Specimen[] = [
     colour: 'Really pearl white. Drawn in pale gold so that it shows on a white page.',
     sizeOf: 'one solar radius',
     n: 1e15, T: 100, L: 6.96e8,
+    groups: ['space'],
+    B: 2e-4, ion: { name: 'proton', A: 1.007, Z: 1, T: 100 },
+    fieldNote: 'Measured fields are mostly 1 to 4 gauss (Yang et al. 2020, arXiv 2008.03136). Protons are taken to be as hot as the electrons.',
     nRange: [1e14, 1e16], TRange: [86, 260],
     basis: 'measured',
     tint: ['#efd9a6', '#e2b75c', '#fff0c4'],
@@ -99,6 +122,7 @@ export const ZOO: Specimen[] = [
     colour: 'True colours, but not plasma light: blue from CH and C₂ molecules, yellow from glowing soot.',
     sizeOf: 'width of the flame',
     n: 1e16, T: 0.2, L: 0.01, gas: { n: 3.3e24, sigma: 1e-19 },
+    groups: ['everyday'],
     nRange: [1e15, 1e18], TRange: [0.15, 0.3],
     basis: 'measured',
     note: 'Density is for hydrocarbon–air flames in general. Temperature is taken as the flame temperature, about 2,300 K.',
@@ -113,6 +137,7 @@ export const ZOO: Specimen[] = [
     colour: 'True colour: orange-red, from neon atoms.',
     sizeOf: 'inside of the tube',
     n: 2e16, T: 3, L: 0.012, gas: { n: 3.2e23, sigma: 2e-20 },
+    groups: ['everyday'],
     nRange: [2e14, 1e17], TRange: [2, 7.5],
     basis: 'estimate',
     note: 'Scaled up from probe measurements at 1 mA in a 3 cm tube (2.2×10¹⁴ m⁻³, 7 eV) to the 20 mA and 12 mm of a sign, since density follows current per area.',
@@ -127,6 +152,7 @@ export const ZOO: Specimen[] = [
     colour: 'Pink-violet, as in argon. Real etch gases shift the colour.',
     sizeOf: 'width of the chamber',
     n: 5e17, T: 3.5, L: 0.25, gas: { n: 3.2e20, sigma: 7e-20 },
+    groups: ['industry'],
     nRange: [1e16, 1e18], TRange: [3, 6],
     basis: 'measured',
     note: 'The range is from the GEC reference reactor. The marker is a typical point inside it.',
@@ -141,6 +167,9 @@ export const ZOO: Specimen[] = [
     colour: 'Close to true: the pale blue of xenon ions.',
     sizeOf: 'width of the ring channel',
     n: 2.8e18, T: 25, L: 0.025, gas: { n: 1e19, sigma: 2e-19 },
+    groups: ['industry', 'space'],
+    B: 0.02, ion: { name: 'xenon ion', A: 131.3, Z: 1, T: 250, beam: true },
+    fieldNote: 'A typical peak field. The ion radius is for a 250 eV beam; both are round numbers, not one thruster.',
     nRange: [5e17, 4e18], TRange: [10, 32],
     basis: 'measured',
     note: 'Peak values inside two laboratory thrusters. The neutral density is an estimate.',
@@ -158,6 +187,7 @@ export const ZOO: Specimen[] = [
     colour: 'Close to true: violet, mostly from nitrogen in the surrounding air.',
     sizeOf: 'width of the jet',
     n: 2e19, T: 1, L: 0.002, gas: { n: 2.4e25, sigma: 6e-20 },
+    groups: ['industry'],
     nRange: [1e19, 1e20], TRange: [0.1, 2],
     basis: 'measured',
     note: 'Peak values during the pulse, by laser scattering.',
@@ -175,6 +205,7 @@ export const ZOO: Specimen[] = [
     colour: 'Close to true: blue-white.',
     sizeOf: 'length of the arc',
     n: 5e22, T: 1.7, L: 0.005, gas: { n: 2.7e23, sigma: 3e-20 },
+    groups: ['industry'],
     nRange: [1e22, 2e23], TRange: [0.9, 2.1],
     basis: 'measured',
     tint: ['#8fb4ff', '#4f7dff', '#cddcff'],
@@ -190,6 +221,7 @@ export const ZOO: Specimen[] = [
     colour: 'Close to true: blue-white with violet from nitrogen.',
     sizeOf: 'width of the channel',
     n: 1e24, T: 2.1, L: 0.01,
+    groups: ['everyday'],
     nRange: [1e23, 4.3e24], TRange: [1.5, 3.4],
     basis: 'measured',
     note: 'Highest near the peak of the stroke, then falling as the channel cools and widens.',
@@ -207,6 +239,7 @@ export const ZOO: Specimen[] = [
     colour: 'Its useful light is extreme ultraviolet, invisible to us. Drawn in violet.',
     sizeOf: 'width of the emitting region',
     n: 3.6e24, T: 38, L: 2e-4, Z: 12,
+    groups: ['industry'],
     nRange: [3e24, 8e24], TRange: [25, 40],
     basis: 'measured',
     tint: ['#b06bff', '#8a2be2', '#fff0ff'],
@@ -220,6 +253,9 @@ export const ZOO: Specimen[] = [
     colour: 'The core is transparent and shines in X-rays. Only the cooler edge glows pink, as drawn.',
     sizeOf: 'width of the plasma ring',
     n: 1.2e20, T: 23000, L: 4,
+    groups: ['fusion'],
+    B: 5.3, ion: { name: 'fuel ion', A: 2.5, Z: 1, T: 20000 },
+    fieldNote: 'ITER’s design field on the axis of the ring. The ion temperature is rounded.',
     nRange: [1e19, 2e20], TRange: [1000, 25000],
     basis: 'predicted',
     note: 'A simulation of ITER’s planned operation. The range covers tokamaks running today.',
@@ -234,6 +270,7 @@ export const ZOO: Specimen[] = [
     colour: 'Shines in X-rays that never escape directly. Drawn in gold.',
     sizeOf: 'width of the fusing core',
     n: 6e31, T: 1350, L: 3.5e8,
+    groups: ['space', 'fusion'],
     nRange: [3e31, 7e31], TRange: [1000, 1400],
     basis: 'estimate',
     note: 'Density worked out from 150 g/cm³ with about a third of the mass in hydrogen, the rest helium. At 15.7 million K the electrons are only 2–3 times above the quantum limit, so classical formulas are approximate.',
@@ -251,6 +288,7 @@ export const ZOO: Specimen[] = [
     colour: 'Shines in X-rays. Drawn in blue-violet, with the lasers in blue.',
     sizeOf: 'width of the hot spot',
     n: 1.6e31, T: 11000, L: 1e-4,
+    groups: ['fusion'],
     nRange: [6e30, 3e31], TRange: [4900, 13000],
     basis: 'estimate',
     note: 'Shot N210808. Density worked out from the reported 569 Gbar and 11 keV, using P = 2nT.',
@@ -259,6 +297,108 @@ export const ZOO: Specimen[] = [
       { label: 'Hot-spot radius and temperature, Plasma 7 (2024) 10', url: 'https://doi.org/10.3390/plasma7010010' },
       { label: 'Hot-spot pressure, Phys. Plasmas 31, 010702 (2024)', url: 'https://pubs.aip.org/aip/pop/article/31/1/010702/2932646/Effects-of-alpha-ion-stopping-on-ignition-and' },
     ],
+  },
+  {
+    id: 'icm',
+    name: 'Gas between galaxies',
+    what: 'The thin, hot gas that fills a cluster of galaxies. It outweighs all of the stars in them.',
+    why: 'A few thousand electrons in a whole cubic metre, at 90 million K. It is the emptiest plasma here and one of the clearest, because it is millions of light-years wide.',
+    colour: 'Shines in X-rays. Drawn in the violet often used for X-ray pictures.',
+    sizeOf: 'about one megaparsec',
+    n: 3.4e3, T: 8000, L: 3.1e22,
+    groups: ['space'],
+    B: 4.7e-10, ion: { name: 'proton', A: 1.007, Z: 1, T: 8000 },
+    fieldNote: 'From how the gas twists polarised radio waves, as quoted for the Coma cluster. Protons are taken to be as hot as the electrons.',
+    nRange: [5e2, 6e3], TRange: [6000, 11000],
+    basis: 'measured',
+    note: 'The centre of the Coma cluster. The low end of the density range is an estimate for its outer parts.',
+    tint: ['#b7a4ff', '#7d5cf0', '#f3d9ff'],
+    sources: [{ label: 'Sakai et al. 2026, the Coma cluster with XRISM', url: 'https://arxiv.org/abs/2609.14264' }],
+  },
+  {
+    id: 'ionosphere',
+    name: 'Ionosphere',
+    what: 'The top of the atmosphere, about 300 km up, kept ionised by sunlight. The space station flies through it.',
+    why: 'Dense enough to turn back AM and short-wave radio, thin enough to let satellite signals through.',
+    colour: 'Too faint to see by day. Drawn in pale green, like the airglow seen from orbit.',
+    sizeOf: 'thickness of the layer',
+    n: 1e12, T: 0.18, L: 2e5, gas: { n: 1e15, sigma: 1e-19 },
+    groups: ['everyday', 'space'],
+    B: 4e-5, ion: { name: 'oxygen ion', A: 16, Z: 1, T: 0.075 },
+    fieldNote: 'The Earth’s own field. The ion temperature is from the same model as the density.',
+    nRange: [1e11, 2e12], TRange: [0.08, 0.21],
+    basis: 'predicted',
+    note: 'Daytime values from the IRI reference model, which is fitted to many years of soundings. The neutral gas density is an estimate.',
+    tint: ['#9fe0b8', '#4cbf8a', '#d9ffe6'],
+    sources: [
+      { label: 'IRI-2000 model output, JPL', url: 'https://sideshow.jpl.nasa.gov/pub/usrs/dgalvan/GPID_Feb08/IRI2000/output.txt' },
+    ],
+  },
+  {
+    id: 'reentry',
+    name: 'Spacecraft re-entry',
+    what: 'Air in front of a returning capsule is squeezed and heated until it ionises, wrapping the craft in plasma.',
+    why: 'Only a small part of the air is ionised, but that is dense enough to stop the radio. Crews are out of contact for minutes.',
+    colour: 'Close to true: orange-pink from hot air.',
+    sizeOf: 'thickness of the hot layer',
+    n: 1e18, T: 0.7, L: 0.03, gas: { n: 5e22, sigma: 1e-19 },
+    groups: ['space'],
+    nRange: [1e17, 1e19], TRange: [0.4, 0.9],
+    basis: 'estimate',
+    note: 'Densities follow the RAM C-II flight at 61 and 71 km, measured with microwaves. The temperature, gas density and thickness are estimates.',
+    tint: ['#ffb27a', '#ff6f4d', '#ffe9c9'],
+    sources: [
+      { label: 'RAM C-II flight data and model, Fig. 8', url: 'https://arxiv.org/abs/2512.18163' },
+      { label: 'RAM C-II at 61, 71 and 81 km, Fig. 11', url: 'https://arxiv.org/abs/2410.12760' },
+    ],
+  },
+  {
+    id: 'ccp',
+    name: 'Capacitive RF discharge',
+    what: 'A capacitively coupled plasma (CCP): low-pressure argon between two flat plates driven at 13.56 MHz.',
+    why: 'Nearly the same spot as a neon sign, since both are low-pressure gas with a modest current. The use is different: straight ions that cut deep, narrow holes in chips.',
+    colour: 'Close to true: the pink-violet of argon, with dark sheaths at the plates.',
+    sizeOf: 'gap between the plates',
+    n: 9e15, T: 3, L: 0.025, gas: { n: 3.2e21, sigma: 7e-20 },
+    groups: ['industry'],
+    nRange: [2e15, 4e16], TRange: [1, 4],
+    basis: 'measured',
+    note: 'The GEC reference reactor with argon at 13.3 Pa and 250 V. The range beyond that point is an estimate.',
+    tint: ['#d7a0f2', '#a45be0', '#ffd0ee'],
+    sources: [
+      { label: 'Hopkins 1995, probe measurements in the GEC cell', url: 'https://nvlpubs.nist.gov/nistpubs/jres/100/4/j14hop.pdf' },
+      { label: 'Simulate one: RF Plasma Lab', url: 'https://aditya-git16.github.io/rf-plasma/' },
+    ],
+  },
+  {
+    id: 'dbd',
+    name: 'Barrier discharge',
+    what: 'A dielectric barrier discharge (DBD): hundreds of tiny sparks between two plates, each cut short by a layer of glass. It makes ozone for cleaning water.',
+    why: 'The glass charges up and stops each spark within about a hundred nanoseconds, so the electrons get hot and the gas does not.',
+    colour: 'Close to true: blue-violet, from nitrogen in air.',
+    sizeOf: 'width of one spark',
+    n: 3e20, T: 3, L: 2e-4, gas: { n: 2.4e25, sigma: 1e-19 },
+    groups: ['industry'],
+    nRange: [1e20, 1e21], TRange: [1, 7],
+    basis: 'estimate',
+    note: 'The range is what is usually quoted for sparks in air at atmospheric pressure (10¹⁴ to 10¹⁵ per cm³, 1 to 10 eV mean energy). The marker is a middle value.',
+    tint: ['#9a8cff', '#5a3dff', '#efe6ff'],
+    sources: [{ label: 'Single filaments in a DBD, Scientific Reports 8, 10919 (2018)', url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC6053385/' }],
+  },
+  {
+    id: 'jupiter',
+    name: 'Inside Jupiter',
+    what: 'Deep in the planet, hydrogen is squeezed until its electrons come loose and it conducts like a liquid metal.',
+    why: 'Pressure, not heat, frees the electrons. They are packed so tightly that quantum rules, not temperature, set how they move.',
+    colour: 'Dark in reality. The clouds are in true colours; the metallic part is drawn in copper.',
+    sizeOf: 'width of the metallic part',
+    n: 2e30, T: 1.5, L: 1.1e8,
+    groups: ['space'],
+    nRange: [5e29, 3e30], TRange: [0.6, 1.8],
+    basis: 'estimate',
+    note: 'Density worked out from about 4 g/cm³ of hydrogen and helium. These are quantum electrons, so the Debye length, collision rate and other classical numbers here are only labels.',
+    tint: ['#e9a56b', '#c9682f', '#ffe3c2'],
+    sources: [{ label: 'Militzer & Hubbard 2013, hydrogen–helium inside giant planets', url: 'https://arxiv.org/abs/1302.4691' }],
   },
 ];
 

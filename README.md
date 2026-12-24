@@ -1,16 +1,22 @@
 # The plasma zoo
 
-An interactive 3D map of fifteen plasmas, from a candle flame and a neon sign to a tokamak and the centre of the Sun. It runs entirely in the browser.
+An interactive 3D map of twenty-one plasmas, from a candle flame and a neon sign to a tokamak and the centre of the Sun. It runs entirely in the browser.
 
 **Live:** https://aditya-git16.github.io/plasma-zoo/
 
 ![The plasma zoo](docs/screenshot.png)
 
 - **Right** is denser, **back** is hotter.
-- **Height** is how many Debye lengths fit across the plasma, in powers of ten. The floor is where something stops being a plasma.
-- The **pool of colour** on the floor is the range of real values. The marker is one typical point.
+- **Height** is how many Debye lengths fit across the plasma, in powers of ten. It can also show electron pressure, collisions or magnetic field.
+- The **pool of colour** on the floor is the range of real values. The dot is one typical point. Models that would overlap stand a little aside, with a line back to the exact dot.
 
-Click a plasma to see its Debye length, plasma frequency, Debye number and collision rate, and to compare it with the last one you opened. Click the floor to make your own. Add a name to the address to open one directly, such as `#tokamak` or `#appj`.
+Click a plasma to see its numbers and compare it with the last one you opened. Click the floor to make your own.
+
+- **Wave** shines anything from radio to X-rays through every plasma and shows whether it passes, reflects or is absorbed.
+- **Paths** follow one plasma as it changes: from the Sun to the Earth, from a tokamak's core to its wall, and as lightning cools.
+- **Tours** are three short guided walks: what makes a plasma, why radio goes silent, and three ways to fusion.
+- **Figure** saves the flat map as SVG or PNG, with up to five of your own plasmas on it.
+- **Copy link** reopens the same view. `#tokamak` opens one plasma; `#show=space&height=field`, `#wave=6` and `#tour=radio.3` work too.
 
 ## Run locally
 
@@ -32,11 +38,14 @@ npm run dev
 | File | What it holds |
 | --- | --- |
 | `src/physics.ts` | All the formulas, and number formatting |
-| `src/zoo.ts` | The fifteen plasmas: values, ranges, sources and text |
+| `src/zoo.ts` | The plasmas: values, ranges, sources and text |
 | `src/scene.ts` | The map: floor, camera, picking, labels |
-| `src/specimens.ts` | The fifteen models |
+| `src/specimens.ts` | The models |
 | `src/volume.ts` | How the glow is drawn |
 | `src/panel.ts` | The numbers beside the map |
+| `src/paths.ts`, `src/tours.ts` | Journeys across the map, and the guided tours |
+| `src/figure.ts` | The figure for papers and slides |
+| `src/state.ts` | Links that reopen a view |
 | `src/page.ts` | The table and equations, written into the page at build time |
 
 To add a plasma, add an entry to `src/zoo.ts` and a model with the same `id` in `src/specimens.ts`.
@@ -45,6 +54,10 @@ To add a plasma, add an entry to `src/zoo.ts` and a model with the same `id` in 
 
 - The formulas are checked against the table of typical plasmas in the NRL Plasma Formulary (2016, p. 40). Two collision rates in that table disagree with the formula printed on p. 28 of the same document; the formula is used here. See `tests/physics.test.ts`.
 - Each plasma in `src/zoo.ts` is marked as measured, predicted or estimated, with its sources. The neon sign is an estimate, scaled from a smaller laboratory discharge.
+- The wave treats each plasma as a flat sheet of free electrons with collisions (Drude model, both faces reflecting). It is checked against exact results for thin sheets, tunnelling and weak absorption. It leaves out magnetic fields, light absorbed by atoms, scattering and shape.
+- Magnetic fields are given only where a value is known. Gyroradius and beta are checked against the NRL formulary.
+- Inside Jupiter the electrons are quantum, so its classical numbers are only labels.
+- Paths join known points with straight lines; the values between them are a guide, not data.
 - The models, glow and motion are illustrations. They are not to scale and do not solve any plasma equations.
 
 ## Licence

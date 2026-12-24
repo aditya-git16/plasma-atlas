@@ -6,10 +6,10 @@
     <title>The plasma zoo</title>
     <meta
       name="description"
-      content="An interactive 3D map of fifteen plasmas, from neon signs to fusion cores, placed by electron density and temperature."
+      content="An interactive 3D map of twenty-one plasmas, from neon signs to fusion cores, placed by electron density and temperature."
     />
     <meta property="og:title" content="The plasma zoo" />
-    <meta property="og:description" content="Fifteen plasmas, from neon signs to fusion cores, on one interactive 3D map." />
+    <meta property="og:description" content="Twenty-one plasmas, from neon signs to fusion cores, on one interactive 3D map." />
     <meta property="og:type" content="website" />
     <meta name="theme-color" content="#ffffff" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -23,31 +23,74 @@
         <div class="labels" data-labels><!--labels--></div>
         <div class="cursor" data-cursor hidden></div>
 
-        <div class="intro">
+        <div class="intro" data-intro>
           <h1>The plasma zoo</h1>
           <p>
-            Fifteen plasmas, placed by how dense and how hot their electrons are. The higher one floats, the more Debye
-            lengths fit across it. Click one, or click the floor to try your own.
+            Twenty-one plasmas, placed by how dense and how hot their electrons are. Click one, or click the floor to try
+            your own.
           </p>
+          <p data-height-says></p>
           <p class="axes in-3d">Denser towards you, hotter to the right.</p>
           <p class="axes in-2d">Electron density per m³ across, electron temperature up.</p>
         </div>
 
-        <div class="bar">
-          <div role="group" aria-label="View">
-            <button type="button" data-view="3d" aria-pressed="true">3D</button>
-            <button type="button" data-view="2d" aria-pressed="false">2D</button>
+        <div class="foot" data-foot>
+          <div class="tray" data-tray="wave" hidden>
+            <label for="wave">Wave <output data-wave-out for="wave"></output></label>
+            <input id="wave" type="range" min="5" max="18.6" step="0.02" value="6" />
+            <div class="picks" data-wave-picks></div>
+            <p data-wave-tally aria-live="polite"></p>
+            <p class="small">
+              Free electrons only, with each plasma as a flat sheet. The small waves show how much gets in, bounces and
+              gets out. Their length is not to scale.
+            </p>
           </div>
-          <div role="group" aria-label="Lines on the floor">
-            <span>Floor lines</span>
-            <button type="button" data-lens="debye" aria-pressed="true">Debye length</button>
-            <button type="button" data-lens="frequency" aria-pressed="false">Plasma frequency</button>
-            <button type="button" data-lens="number" aria-pressed="false">Debye sphere</button>
+          <div class="tray" data-tray="path" hidden>
+            <div class="picks"><!--paths--></div>
+            <p data-path-say></p>
+            <div class="run">
+              <button type="button" class="link" data-play>Pause</button>
+              <input type="range" min="0" max="1" step="0.002" value="0" aria-label="How far along" data-path-at />
+            </div>
+            <p data-path-now></p>
           </div>
-          <div role="group" aria-label="Zoom">
-            <button type="button" data-zoom="1.35" aria-label="Zoom out">−</button>
-            <button type="button" data-zoom="0.74" aria-label="Zoom in">+</button>
-            <button type="button" data-home>Whole map</button>
+          <div class="tray" data-tray="tour" hidden>
+            <div class="picks" data-tour-list><!--tours--></div>
+            <p class="say" data-tour-say tabindex="-1"></p>
+            <div class="run" data-tour-run>
+              <button type="button" class="link" data-tour-step="-1">Back</button>
+              <span data-tour-count></span>
+              <button type="button" class="link" data-tour-step="1">Next</button>
+            </div>
+          </div>
+          <div class="bar">
+            <div role="group" aria-label="View">
+              <button type="button" data-view="3d" aria-pressed="true">3D</button>
+              <button type="button" data-view="2d" aria-pressed="false">2D</button>
+            </div>
+            <label>Lines
+              <select data-lens>
+                <option value="debye">Debye length</option>
+                <option value="frequency">Plasma frequency</option>
+                <option value="number">Debye sphere</option>
+              </select>
+            </label>
+            <label>Height <select data-height><!--heights--></select></label>
+            <label>Show <select data-show><!--groups--></select></label>
+            <div role="group" aria-label="Explore">
+              <button type="button" data-mode="wave" aria-pressed="false">Wave</button>
+              <button type="button" data-mode="path" aria-pressed="false">Paths</button>
+              <button type="button" data-mode="tour" aria-pressed="false">Tours</button>
+            </div>
+            <div role="group" aria-label="Take away">
+              <button type="button" data-figure>Figure</button>
+              <button type="button" data-link>Copy link</button>
+            </div>
+            <div role="group" aria-label="Zoom">
+              <button type="button" data-zoom="1.35" aria-label="Zoom out">−</button>
+              <button type="button" data-zoom="0.74" aria-label="Zoom in">+</button>
+              <button type="button" data-home>Whole map</button>
+            </div>
           </div>
         </div>
 
@@ -60,6 +103,27 @@
           below.
         </p>
       </section>
+      <dialog class="figure" data-dialog aria-label="Make a figure">
+        <button type="button" class="close" data-dialog-close aria-label="Close">×</button>
+        <h2>Make a figure</h2>
+        <p>The flat map as a drawing for a paper or a slide. Add up to five of your own plasmas, as points or ranges.</p>
+        <div data-preview></div>
+        <div class="mine" data-mine></div>
+        <p><button type="button" class="link" data-add>Add a plasma</button></p>
+        <div class="choices">
+          <label>Show <select data-fig-show><!--groups--><option value="none">Only mine</option></select></label>
+          <label>Grey lines
+            <select data-fig-lens>
+              <option value="debye">Debye length</option>
+              <option value="frequency">Plasma frequency</option>
+              <option value="number">Debye sphere</option>
+              <option value="">None</option>
+            </select>
+          </label>
+          <button type="button" class="link" data-save="svg">Save SVG</button>
+          <button type="button" class="link" data-save="png">Save PNG</button>
+        </div>
+      </dialog>
       <div class="notes">
         <h2>The same map as a table</h2>
         <!--table-->
@@ -69,13 +133,19 @@
           The ion collision rate and the Coulomb logarithm ln Λ are from the
           <a href="https://www.nrl.navy.mil/ppd/content/nrl-plasma-formulary">NRL Plasma Formulary</a>, and the code is
           checked against its table of typical plasmas. The formulary puts ln Λ at about 10% accuracy at best, and it
-          fails when ln Λ is near 1, so it is never allowed below 2. That limit is reached only at the centre of the Sun.
+          fails when ln Λ is near 1, so it is never allowed below 2. That limit is reached only at the centre of the Sun and inside Jupiter.
         </p>
         <h2>What is drawn, not simulated</h2>
         <p>
-          Positions, heights, floor lines and every number come from the formulas above. The little machines, the glow
-          and the motion are illustrations. They are not to scale and do not solve any plasma equations. Each dot is one
-          typical point; the pool of colour under it shows how far real examples spread.
+          Dots, heights, floor lines and every number come from the formulas above. The little machines, the glow and
+          the motion are illustrations. They are not to scale and do not solve any plasma equations. Each dot is one
+          typical point; the pool of colour under it shows how far real examples spread. Where two models would overlap,
+          they stand a little aside and a line runs back to the exact dot.
+        </p>
+        <p>
+          The wave treats each plasma as a flat, even sheet and counts only its free electrons. It leaves out magnetic
+          fields, light absorbed by atoms, scattering, and waves going round a small object. At very high densities, as
+          inside Jupiter, the collision rate it uses is only a rough guide.
         </p>
       </div>
     </main>

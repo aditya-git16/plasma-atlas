@@ -170,6 +170,51 @@ button {
   border-left: 1px solid #777;
   pointer-events: none;
 }
+.plasma .labels i {
+  font-style: normal;
+  font-weight: 700;
+  margin-left: 5px;
+}
+.plasma .labels i:empty {
+  display: none;
+}
+.plasma .ticks .stop,
+.plasma .ticks .cutoff {
+  color: var(--accent);
+  font-weight: 700;
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff;
+  z-index: 1;
+}
+.plasma .wave {
+  border-left: 3px solid var(--accent);
+  padding-left: 10px;
+}
+.plasma .keep {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 16px !important;
+}
+.plasma .own .keep label {
+  margin: 0;
+}
+.plasma .panel .keep input,
+.figure input {
+  font: inherit;
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid #bbb;
+  border-radius: 0;
+  padding: 3px 0;
+}
+.link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-align: left;
+}
 .plasma .labels small {
   display: none;
   position: absolute;
@@ -206,7 +251,7 @@ button {
   position: absolute;
   top: 20px;
   left: 24px;
-  max-width: 330px;
+  max-width: 460px;
   pointer-events: none;
   transition: opacity 0.3s;
 }
@@ -221,23 +266,33 @@ button {
 .plasma .intro .axes {
   display: none;
 }
-.plasma .bar {
+.plasma .foot {
   position: absolute;
   left: 24px;
-  bottom: 16px;
+  bottom: 14px;
+  right: 24px;
+  pointer-events: none;
+}
+.plasma .foot > * {
+  pointer-events: auto;
+  width: fit-content;
+  max-width: 100%;
+  background: rgb(255 255 255 / 0.92);
+  box-shadow: 0 0 0 8px rgb(255 255 255 / 0.92);
+}
+.plasma .bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 32px;
+  gap: 6px 26px;
   font-size: 14px;
-  background: rgb(255 255 255 / 0.88);
-  box-shadow: 0 0 0 8px rgb(255 255 255 / 0.88);
 }
-.plasma .bar > div {
+.plasma .bar > * {
   display: flex;
   align-items: baseline;
-  gap: 14px;
+  gap: 12px;
 }
-.plasma .bar span {
+.plasma .bar label {
+  gap: 6px;
   color: #666;
 }
 .plasma .bar button {
@@ -245,6 +300,7 @@ button {
   min-width: 20px;
   border-bottom: 2px solid transparent;
   color: #555;
+  white-space: nowrap;
 }
 .plasma .bar button:hover {
   color: #111;
@@ -253,6 +309,70 @@ button {
 .plasma .bar button[aria-pressed='true'] {
   color: #111;
   border-color: #111;
+}
+select {
+  font: inherit;
+  color: #111;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid #bbb;
+  border-radius: 0;
+  padding: 5px 0 3px;
+  max-width: 180px;
+  cursor: pointer;
+}
+.plasma .tray {
+  width: 620px;
+  margin-bottom: 14px;
+  padding: 10px 0 8px;
+  border-top: 1px solid #111;
+  font-size: 14px;
+}
+.plasma .tray p {
+  margin: 6px 0;
+}
+.plasma .tray .small {
+  font-size: 12px;
+  color: #666;
+}
+.plasma .tray label {
+  display: block;
+  font-weight: 700;
+}
+.plasma .tray output {
+  font-weight: 400;
+}
+.plasma .tray input[type='range'] {
+  width: 100%;
+  margin: 8px 0 6px;
+  accent-color: #1549a1;
+}
+.plasma .picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+.plasma .picks .link[aria-pressed='true'] {
+  color: #111;
+  font-weight: 700;
+  text-decoration: none;
+}
+.plasma .run {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.plasma .run .link {
+  min-width: 44px;
+}
+.plasma .tray .say {
+  font-size: 16px;
+  line-height: 1.5;
+  min-height: 3em;
+  outline: none;
+}
+.plasma .tray b {
+  font-variant-numeric: tabular-nums;
 }
 
 .plasma .panel {
@@ -435,9 +555,21 @@ button {
   display: none;
 }
 
+@media (min-width: 1000px) {
+  /* title on the left, words beside it, so that neither covers the tall models at the back */
+  .plasma .intro {
+    display: grid;
+    grid-template-columns: 330px minmax(0, 480px);
+    column-gap: 40px;
+    max-width: none;
+  }
+  .plasma .intro h1 {
+    grid-row: 1 / 4;
+  }
+}
 @media (min-width: 761px) {
   /* keep the buttons clear of the side panel */
-  .plasma[data-open] .bar {
+  .plasma[data-open] .foot {
     right: 376px;
   }
 }
@@ -451,17 +583,25 @@ button {
   .plasma .intro p {
     font-size: 13px;
   }
-  .plasma .bar {
+  .plasma .foot {
     left: 18px;
     right: 18px;
     bottom: 8px;
-    gap: 0 22px;
+  }
+  .plasma .bar {
+    gap: 0 18px;
     font-size: 13px;
   }
-  .plasma .bar > div {
-    gap: 18px;
+  .plasma .bar > * {
+    gap: 14px;
   }
-  .plasma .bar span,
+  .plasma .bar select {
+    max-width: 118px;
+  }
+  .plasma .tray .say {
+    font-size: 15px;
+  }
+  .plasma .tray .small,
   .plasma .ticks :is(.contour, .region, .axis),
   .plasma[data-flat] .intro p:not(.axes) {
     display: none;
@@ -472,8 +612,7 @@ button {
     margin-top: 4px;
   }
   .plasma .bar button {
-    padding-block: 9px 6px;
-    white-space: nowrap;
+    padding-block: 8px 5px;
   }
   .plasma .ticks span {
     font-size: 11px;
@@ -491,9 +630,75 @@ button {
     padding: 16px 18px 24px;
   }
 }
-.plasma[data-open] .intro,
+.plasma:is([data-open], [data-busy], [data-part]) .intro,
 .plasma[data-flat] .intro p:not(.axes) {
   opacity: 0;
+}
+
+/* the figure maker */
+.figure {
+  width: min(880px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 22px 26px 24px;
+  border: 1px solid #111;
+  color: #111;
+  font-size: 14px;
+}
+.figure::backdrop {
+  background: rgb(255 255 255 / 0.8);
+}
+.figure h2 {
+  margin: 0 0 6px;
+}
+.figure p {
+  margin: 0 0 12px;
+}
+.figure .close {
+  float: right;
+  width: 32px;
+  height: 32px;
+  font-size: 24px;
+  line-height: 1;
+}
+.figure [data-preview] svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid #ddd;
+  margin-bottom: 14px;
+}
+.figure fieldset {
+  display: grid;
+  grid-template-columns: 1.6fr repeat(4, 1fr) auto;
+  gap: 4px 14px;
+  align-items: end;
+  border: 0;
+  padding: 0;
+  margin: 0 0 10px;
+}
+.figure fieldset label {
+  font-size: 12px;
+  color: #666;
+}
+.figure fieldset input {
+  display: block;
+  width: 100%;
+  font-size: 14px;
+  color: #111;
+}
+.figure input[aria-invalid='true'] {
+  border-bottom: 2px solid #b00020;
+}
+.figure .choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  align-items: baseline;
+}
+@media (max-width: 620px) {
+  .figure fieldset {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 @media print {
   .plasma {

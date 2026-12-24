@@ -1,14 +1,19 @@
-// The 3D map. Right = denser, back = hotter, up = more Debye lengths fit across the plasma.
+// The 3D map. Right = denser, back = hotter, up = whatever height stands for: Debye lengths across, unless changed.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { compute, fmtFreq, fmtLength, fmtTemp, LENSES, sci, sup, type LensKey } from './physics.ts';
+import { C, compute, cutoffDensity, fmtFreq, fmtLength, fmtTemp, HEIGHTS, LENSES, sci, sup, wave, type HeightAxis, type HeightKey, type LensKey } from './physics.ts';
+import { along, type Path } from './paths.ts';
+import type { Cam } from './state.ts';
 import { ZOO, type Specimen } from './zoo.ts';
 import { buildSpecimen, type Model } from './specimens.ts';
 import { noiseTexture, type Shared } from './volume.ts';
 
-export const RANGE = { n: [6, 33], T: [-1.5, 4.7] } as const; // log₁₀ of m⁻³ and eV
-const SX = 0.98, SZ = 2.5, SY = 0.4, SIZE = 0.92;
-const wx = (logn: number) => (logn - 19.5) * SX;
+export const RANGE = { n: [2, 33], T: [-1.5, 4.7] } as const; // log₁₀ of m⁻³ and eV
+const SX = 1.4, SZ = 3.9, SIZE = 1.15;
+/** world height of the top of whichever axis is in use, and how far apart two models must stand */
+const TALL = 8.6, APART = 2.05 * SIZE;
+const MID = (RANGE.n[0] + RANGE.n[1]) / 2;
+const wx = (logn: number) => (logn - MID) * SX;
 const wz = (logT: number) => -(logT - 1.6) * SZ;
 const X0 = wx(RANGE.n[0]), X1 = wx(RANGE.n[1]), ZF = wz(RANGE.T[0]), ZB = wz(RANGE.T[1]);
 const DEG = Math.PI / 180;
@@ -21,15 +26,32 @@ interface Item {
   s: Specimen;
   model: Model;
   root: THREE.Group;
+  /** the exact spot on the map */
   x: number;
   z: number;
-  height: number; // decades above the floor
+  /** where the model stands: the same spot, or a little aside if another model is in the way */
+  mx: number;
+  mz: number;
+  tx: number; // where it is moving to
+  tz: number;
+  y: number; // height now, and where it is going
+  goal: number;
   stem: THREE.LineSegments;
+  ticks: THREE.LineSegments;
+  ring: THREE.LineLoop;
+  mark: number | null; // height of the marked value
   stemMat: THREE.LineBasicMaterial;
+  pool: THREE.ShaderMaterial;
+  dot: THREE.MeshBasicMaterial;
+  beam: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  fate: { t: number; r: number };
   fade: number;
+  shown: boolean;
   label: HTMLElement;
   size: { w: number; h: number };
   lead: number; // px its name is raised above its usual place
+  slot: number; // which place its name is in
+  off: { x: number; y: number } | null; // where its name is drawn, measured from the model
 }
 interface View {
   target: THREE.Vector3;
@@ -53,6 +75,54 @@ const TOP: Record<string, number> = { flame: 0.86, neon: 0.72, icp: 0.96, corona
 const SPOTS: [number, number][] = [[0, -1.02], [0.8, 0], [-0.8, 0], [0.7, -0.7], [-0.7, -0.7], [0.7, 0.7], [-0.7, 0.7]];
 const LENS_STEP: Record<LensKey, number> = { debye: 1, frequency: 1, number: 2 };
 
+/** From the usual angle, a step back moves a model this far up the screen, and a step up this far. */
+const BACK = 0.6, UP = 0.8;
+/**
+ * Moves models that would overlap apart, as little as possible, both on the flat map and as seen from the usual
+ * angle, where y is height. Their dots stay where the numbers put them.
+ */
+export function standApart(at: { x: number; y: number; z: number }[], gap = APART): { x: number; z: number }[] {
+  const p = at.map((a) => ({ ...a }));
+  const seen = gap * 0.9; // a slight overlap at an angle is harmless
+  for (let step = 0; step < 600; step++) {
+    let moved = false;
+    for (let i = 0; i < p.length; i++)
+      for (let j = i + 1; j < p.length; j++) {
+        const a = p[i]!, b = p[j]!;
+        const dx = b.x - a.x || 1e-3, dz = b.z - a.z;
+        const d = Math.hypot(dx, dz);
+        if (d < gap - 1e-3) {
+          const push = (gap - d) / 2 / d;
+          a.x -= dx * push; a.z -= dz * push;
+          b.x += dx * push; b.z += dz * push;
+          moved = true;
+          continue;
+        }
+        const v = dz * BACK - (b.y - a.y) * UP, e = Math.hypot(dx, v);
+        if (e < seen - 1e-3) {
+          const push = (seen - e) / 2 / Math.max(e, 0.05);
+          a.x -= dx * push; a.z -= v * push * BACK;
+          b.x += dx * push; b.z += v * push * BACK;
+          moved = true;
+        }
+      }
+    if (!moved) break;
+  }
+  return p.map(({ x, z }) => ({ x, z }));
+}
+
+/** Radio in blue, infrared in dark red, visible light in its own colour, everything shorter in violet. */
+export function waveColour(f: number): string {
+  const nm = (C / f) * 1e9;
+  if (nm > 1e6) return '#1549a1';
+  if (nm > 700) return '#9c1c1c';
+  if (nm < 400) return '#6a1fa8';
+  const stops: [number, number, number, number][] = [[400, 95, 20, 190], [450, 30, 60, 230], [490, 0, 150, 190], [530, 20, 160, 40], [580, 200, 160, 0], [620, 230, 90, 0], [700, 190, 10, 10]];
+  const i = Math.max(1, stops.findIndex((q) => nm <= q[0]));
+  const a = stops[i - 1]!, b = stops[i]!, k = (nm - a[0]) / (b[0] - a[0]);
+  return `rgb(${[1, 2, 3].map((c) => Math.round(a[c]! + (b[c]! - a[c]!) * k)).join(',')})`;
+}
+
 export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: MapEvents) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   // colours are used exactly as written: no lighting model, no tone mapping
@@ -63,7 +133,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(26, 1, 0.5, 220);
+  const camera = new THREE.PerspectiveCamera(26, 1, 0.8, 900);
   const shared: Shared = {
     uTime: { value: still ? 1.3 : 0 },
     uNoise: { value: noiseTexture() },
@@ -94,7 +164,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
         uniform vec3 uLens; uniform float uStep; varying vec2 vW;
         float line(float v, float px) { float w = fwidth(v); float d = abs(fract(v - .5) - .5) / max(w, 1e-6); return smoothstep(px + .6, px - .4, d) * smoothstep(.45, .12, w); }
         void main() {
-          float n = vW.x / ${f(SX)} + 19.5, T = -vW.y / ${f(SZ)} + 1.6;
+          float n = vW.x / ${f(SX)} + ${f(MID)}, T = -vW.y / ${f(SZ)} + 1.6;
           float a = max(line(n / 3., .5), line(T, .5)) * .11;
           float q = (uLens.x * n + uLens.y * T + uLens.z) / uStep;
           a = max(a, line(q, .55) * .42);
@@ -123,9 +193,12 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
 
   // ── the plasmas ─────────────────────────────────────────────
   const labels = root.querySelector<HTMLElement>('[data-labels]')!;
+  let axis: HeightAxis = HEIGHTS.debye;
+  const PER = () => TALL / (axis.top - axis.floor);
+  /** Height on the map of a value on the axis in use. Things with no value lie on the floor. */
+  const heightOf = (v: number | null) => (v === null ? 0 : THREE.MathUtils.clamp(v - axis.floor, 0, axis.top - axis.floor + 1) * PER());
   const items: Item[] = ZOO.map((s) => {
     const x = wx(Math.log10(s.n)), z = wz(Math.log10(s.T));
-    const height = Math.log10(compute(s).sizeRatio);
     const model = buildSpecimen(s, shared);
     const g = new THREE.Group();
     g.scale.setScalar(SIZE);
@@ -139,34 +212,189 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     const pool = new THREE.Mesh(
       new THREE.PlaneGeometry(w * 1.5, d * 1.5).rotateX(-Math.PI / 2),
       new THREE.ShaderMaterial({
-        uniforms: { uCol: { value: new THREE.Color(s.tint[1]) } },
+        uniforms: { uCol: { value: new THREE.Color(s.tint[1]) }, uO: { value: 1 } },
         transparent: true,
         depthWrite: false,
         vertexShader: `varying vec2 vU; void main() { vU = (uv - .5) * 3.; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-        fragmentShader: `uniform vec3 uCol; varying vec2 vU; void main() { float r = length(vU); gl_FragColor = vec4(uCol, .34 * smoothstep(1.4, .1, r) + .1 * smoothstep(1.03, .97, r)); }`,
+        fragmentShader: `uniform vec3 uCol; uniform float uO; varying vec2 vU; void main() { float r = length(vU); gl_FragColor = vec4(uCol, (.34 * smoothstep(1.4, .1, r) + .1 * smoothstep(1.03, .97, r)) * uO); }`,
       }),
     );
     pool.position.set((n0 + n1) / 2, 0, (t0 + t1) / 2);
     pool.renderOrder = -2;
     scene.add(pool);
 
-    const pts: THREE.Vector3[] = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1, 0)];
-    for (let k = 1; k < height; k++) {
-      const y = k / height, t = k % 5 ? 0.05 : 0.11;
-      pts.push(new THREE.Vector3(-t, y, 0), new THREE.Vector3(t, y, 0));
-    }
     const stemMat = inkLine(0.8);
-    const stem = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), stemMat);
-    stem.position.set(x, 0, z);
-    scene.add(stem);
-    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.06, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#111', depthWrite: false, transparent: true }));
+    const stem = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1, 0)]), stemMat);
+    const marks = new THREE.LineSegments(new THREE.BufferGeometry(), stemMat);
+    const circle = Array.from({ length: 28 }, (_, i) => new THREE.Vector3(Math.cos((i / 28) * 2 * Math.PI) * 0.22, 0, Math.sin((i / 28) * 2 * Math.PI) * 0.22));
+    const ring = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(circle), stemMat);
+    for (const o of [stem, marks]) {
+      o.matrixAutoUpdate = false;
+      o.frustumCulled = false;
+    }
+    scene.add(stem, marks, ring);
+    const dotMat = new THREE.MeshBasicMaterial({ color: '#111', depthWrite: false, transparent: true });
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.075, 24).rotateX(-Math.PI / 2), dotMat);
     dot.position.set(x, 0.002, z);
     dot.renderOrder = -1;
     scene.add(dot);
 
+    // the wave that shines through it, if one is on: what comes in on the left, and what gets out on the right
+    const beam = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.4, 1.4, 1, 1),
+      new THREE.ShaderMaterial({
+        uniforms: { uT: { value: 1 }, uR: { value: 0 }, uOn: { value: 0 }, uTime: shared.uTime, uCol: { value: new THREE.Color('#1549a1') }, uK: { value: 9 } },
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        vertexShader: `varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+        fragmentShader: /* glsl */ `
+          uniform float uT, uR, uOn, uTime, uK; uniform vec3 uCol; varying vec2 vP;
+          void main() {
+            float in_ = 1. - smoothstep(-.75, .45, vP.x), k = uK * vP.x, w = uTime * 5.;
+            float y = .23 * (mix(uT, 1., in_) * sin(k - w) + uR * in_ * sin(-k - w));
+            float slope = .23 * uK * (mix(uT, 1., in_) * cos(k - w) - uR * in_ * cos(-k - w));
+            float d = abs(vP.y - y) / sqrt(1. + slope * slope), px = fwidth(vP.y), w0 = min(.034, px * 1.8);
+            float a = smoothstep(w0 + px, w0 - px * .5, d) * smoothstep(1.7, 1.25, abs(vP.x));
+            a *= mix(smoothstep(.0, .12, uT), 1., in_);
+            float halo = smoothstep(w0 * 2.6 + px, w0, d) * .7 * smoothstep(1.7, 1.25, abs(vP.x)) * mix(smoothstep(.0, .12, uT), 1., in_);
+            float al = max(a, halo) * uOn; if (al < .01) discard;
+            gl_FragColor = vec4(mix(vec3(1.), uCol, a / max(max(a, halo), 1e-3)), al);
+          }`,
+      }),
+    );
+    beam.renderOrder = 5;
+    beam.visible = false;
+    scene.add(beam);
+
     const label = labels.querySelector<HTMLElement>(`[data-id="${s.id}"]`)!;
-    return { s, model, root: g, x, z, height, stem, stemMat, fade: 1, label, size: { w: 0, h: 0 }, lead: 0 };
+    return {
+      s, model, root: g, x, z, mx: x, mz: z, tx: x, tz: z, y: 0, goal: 0, stem, ticks: marks, ring, mark: null, stemMat,
+      pool: pool.material, dot: dotMat, beam, fate: { t: 1, r: 0 }, fade: 1, shown: true, label, size: { w: 0, h: 0 }, lead: 0, slot: 0, off: null,
+    };
   });
+  function setGoals() {
+    for (const it of items) {
+      const v = axis.value(it.s, compute(it.s));
+      it.goal = heightOf(v);
+      it.mark = axis.mark !== undefined && v !== null && v > axis.mark + 0.4 ? (axis.mark - axis.floor) * PER() : null;
+      const pts: THREE.Vector3[] = [], decades = it.goal / PER();
+      for (let k = 1; k < decades; k++) {
+        const y = k / decades, t = k % 5 ? 0.05 : 0.12;
+        pts.push(new THREE.Vector3(-t, y, 0), new THREE.Vector3(t, y, 0));
+      }
+      it.ticks.geometry.dispose();
+      it.ticks.geometry = new THREE.BufferGeometry().setFromPoints(pts.length ? pts : [new THREE.Vector3(), new THREE.Vector3()]);
+    }
+    standApart(items.map((it) => ({ x: it.x, y: topOf(it.goal, 0), z: it.z }))).forEach((q, i) => {
+      items[i]!.tx = q.x;
+      items[i]!.tz = q.z;
+    });
+  }
+  /** Where the middle of a model is. Even one with nothing to show stands on the floor, not in it. */
+  const topOf = (y: number, fl: number) => Math.max(y, 0.92 * SIZE) * (1 - fl) + 0.02;
+  setGoals();
+  for (const it of items) {
+    it.mx = it.tx;
+    it.mz = it.tz;
+    if (still) it.y = it.goal;
+  }
+
+  // ── the density a wave cannot get past ──────────────────────
+  const gate = new THREE.Group();
+  const gateMat = new THREE.ShaderMaterial({
+    uniforms: { uCol: { value: new THREE.Color('#1549a1') }, uOn: { value: 0 } },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: `varying vec2 vU; void main() { vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+    fragmentShader: `uniform vec3 uCol; uniform float uOn; varying vec2 vU; void main() { float e = 1. - smoothstep(0., 1.5, min(vU.y / max(fwidth(vU.y), 1e-5), min(vU.x, 1. - vU.x) / max(fwidth(vU.x), 1e-5))); gl_FragColor = vec4(uCol, (.13 * pow(1. - vU.y, .7) + .8 * e * (1. - vU.y * .8)) * uOn); }`,
+  });
+  const gateWall = new THREE.Mesh(new THREE.PlaneGeometry(ZF - ZB, 5).rotateY(Math.PI / 2).translate(0, 2.5, (ZF + ZB) / 2), gateMat);
+  gateWall.renderOrder = 1;
+  const gateFoot = new THREE.Mesh(new THREE.PlaneGeometry(0.06, ZF - ZB).rotateX(-Math.PI / 2).translate(0, 0.004, (ZF + ZB) / 2), new THREE.MeshBasicMaterial({ color: '#1549a1', transparent: true, depthWrite: false }));
+  gateFoot.renderOrder = -1;
+  gate.add(gateWall, gateFoot);
+  gate.visible = false;
+  scene.add(gate);
+  let gateGoal = 0, waveOn = false;
+
+  // ── a journey across the map ────────────────────────────────
+  const route = new THREE.Group();
+  scene.add(route);
+  const walker = new THREE.Mesh(new THREE.SphereGeometry(0.24, 32, 20), new THREE.MeshBasicMaterial({ color: '#1549a1', depthTest: false, transparent: true }));
+  walker.renderOrder = 6;
+  const walkerStem = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]), new THREE.LineBasicMaterial({ color: '#1549a1' }));
+  let path: Path | null = null, pathU = 0, stopTicks: Tick[] = [];
+  const pathMats: THREE.ShaderMaterial[] = [];
+  const pathPoint = (p: Path, u: number, fl: number) => {
+    const q = along(p, u);
+    return new THREE.Vector3(wx(Math.log10(q.n)), heightOf(axis.value(q, compute(q))) * (1 - fl) + 0.03, wz(Math.log10(q.T)));
+  };
+  /** A flat ribbon through points, with arrowheads that run along it. */
+  function ribbon(pts: THREE.Vector3[], width: number, opacity: number) {
+    const pos: number[] = [], uv: number[] = [], index: number[] = [];
+    let run = 0;
+    pts.forEach((p, i) => {
+      const a = pts[Math.max(i - 1, 0)]!, b = pts[Math.min(i + 1, pts.length - 1)]!;
+      const l = Math.hypot(b.x - a.x, b.z - a.z) || 1, nx = -(b.z - a.z) / l, nz = (b.x - a.x) / l;
+      if (i) run += p.distanceTo(pts[i - 1]!);
+      for (const side of [-1, 1]) {
+        pos.push(p.x + nx * side * width, p.y, p.z + nz * side * width);
+        uv.push(run, side);
+      }
+      if (i) index.push(2 * i - 2, 2 * i - 1, 2 * i, 2 * i - 1, 2 * i + 1, 2 * i);
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(index);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uTime: shared.uTime, uO: { value: opacity } },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexShader: `varying vec2 vU; void main() { vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+      fragmentShader: `uniform float uTime, uO; varying vec2 vU; void main() { float s = fract((vU.x + abs(vU.y) * .22 - uTime * .9) / .8); float a = mix(.28, 1., smoothstep(.55, .6, s) * smoothstep(1., .95, s)); gl_FragColor = vec4(.082, .286, .631, a * uO * smoothstep(1., .8, abs(vU.y))); }`,
+    });
+    pathMats.push(mat);
+    const m = new THREE.Mesh(geo, mat);
+    m.renderOrder = 1;
+    m.frustumCulled = false;
+    return m;
+  }
+  function drawPath() {
+    route.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    route.clear();
+    pathMats.length = 0;
+    for (const t of stopTicks) t.el.remove();
+    stopTicks = [];
+    if (!path) return;
+    const N = 60 * (path.stops.length - 1);
+    const high = Array.from({ length: N + 1 }, (_, i) => pathPoint(path!, i / N, flatGoal));
+    route.add(ribbon(high.map((p) => new THREE.Vector3(p.x, 0.012, p.z)), 0.13, 0.95));
+    if (!flatGoal) {
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(high), new THREE.LineBasicMaterial({ color: '#1549a1', transparent: true, opacity: 0.55 }));
+      route.add(line);
+    }
+    path.stops.forEach((q, i) => {
+      const p = pathPoint(path!, i / (path!.stops.length - 1), flatGoal);
+      const foot = new THREE.Mesh(new THREE.CircleGeometry(0.15, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#1549a1' }));
+      foot.position.set(p.x, 0.02, p.z);
+      route.add(foot);
+      const t = tick(q.name, 'stop', p.x, p.z, -50, i % 2 ? 45 : -145);
+      stopTicks.push(t);
+    });
+    route.add(walker, walkerStem);
+    setWalker();
+  }
+  function setWalker() {
+    if (!path) return;
+    const p = pathPoint(path, pathU, flat);
+    walker.position.copy(p);
+    walkerStem.position.set(p.x, 0, p.z);
+    walkerStem.scale.y = p.y;
+  }
 
   // ── your own plasma ─────────────────────────────────────────
   const probe = new THREE.Group();
@@ -176,7 +404,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
   probe.add(probeStem, probeBall, probeRing);
   probe.visible = false;
   scene.add(probe);
-  let probeHeight = 0;
+  let probeHeight = 0, own: { n: number; T: number; L: number } | null = null;
 
   // guide lines from a point to the axes
   const guide = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(12), 3)), inkLine(1));
@@ -208,9 +436,10 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     return { el, at: new THREE.Vector3(x, 0, z), dx, dy };
   };
   const fixed: Tick[] = [];
-  for (let k = 6; k <= 33; k += 3) fixed.push(tick(`10${sup(k)}`, 'tick', wx(k), ZF, -50, 12));
+  for (let k = 3; k <= 33; k += 3) fixed.push(tick(`10${sup(k)}`, 'tick', wx(k), ZF, -50, 12));
   for (let k = -1; k <= 4; k++) fixed.push(tick(fmtTemp(10 ** k), 'tick', X0, wz(k), -100, -50));
   fixed.push(tick('Electron density, per m³', 'axis', 0, ZF, -50, 150));
+  const cutTick = tick('', 'cutoff', 0, ZF, 0, 0);
   fixed.push(tick('Electron\ntemperature', 'axis', X0, wz(0.5), -155, -50));
   fixed.push(tick('Not a normal plasma: fewer than one electron per Debye sphere', 'region', wx(28.6), wz(-0.45), -50, -50));
   fixed.push(tick('Quantum electrons', 'region', wx(31.6), wz(0.75), -50, -50));
@@ -240,7 +469,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
   // ── camera ──────────────────────────────────────────────────
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = !still;
-  controls.dampingFactor = 0.09;
+  controls.dampingFactor = 0.055;
   controls.zoomToCursor = true;
   controls.maxPolarAngle = 86 * DEG;
   controls.minDistance = 3.4;
@@ -249,7 +478,8 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
   let flat = 0, flatGoal = 0, ox = 0, oy = 0;
   let selected: Item | null = null;
   let hovered: Item | null = null;
-  let panel = { w: 0, h: 0 };
+  let cover = { w: 0, h: 0 }; // how much of the map a panel hides on the right, and at the bottom
+  const foot = root.querySelector<HTMLElement>('[data-foot]')!, intro = root.querySelector<HTMLElement>('[data-intro]')!;
   let tween: { from: View; to: View; t: number; dur: number } | null = null;
   let homeR = 60;
 
@@ -269,6 +499,10 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     camera.setViewOffset(W, H, ox, oy, W, H);
   }
   function fly(to: View, dur = 1.3) {
+    // use up any spin left over from a drag, or it would carry on after the flight
+    controls.enableDamping = false;
+    controls.update();
+    controls.enableDamping = !still;
     const from = current();
     from.theta = to.theta + Math.atan2(Math.sin(from.theta - to.theta), Math.cos(from.theta - to.theta));
     // near the top-down view the compass angle is arbitrary, so do not spin through it
@@ -276,29 +510,39 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     tween = { from, to, t: 0, dur: still ? 0 : dur };
     if (still) apply(to);
   }
-  const topOf = (it: Item, fl: number) => it.height * SY * (1 - fl) + 0.02;
 
-  /** The whole map, fitted into the part of the screen that a side panel (right) or sheet (bottom) leaves free. */
-  function homeView(fl = flatGoal, side = 0, sheet = 0): View {
-    const tall = W / H < 0.85;
+  /** The whole map, or the part of it in use, fitted into what the panels leave free. */
+  function homeView(fl = flatGoal): View {
+    const side = cover.w, tall = (W - side) / H < 0.85;
+    const pts: THREE.Vector3[] = [];
+    const shown = items.filter((it) => it.shown), some = shown.length < items.length && !path;
+    for (const it of path ? items.filter((i) => path!.ids.includes(i.s.id)) : shown) {
+      const y = topOf(it.goal, fl);
+      for (const dx of some ? [-1.5, 1.5] : [0]) pts.push(new THREE.Vector3(it.tx + dx, y + (fl ? 0 : 1.4), it.tz - (fl ? 1.2 : 0)), new THREE.Vector3(it.tx + dx, fl ? 0 : y - 1.2, it.tz + (fl ? 1.2 : 0)));
+      pts.push(new THREE.Vector3(it.x, 0, it.z));
+    }
+    if (path) for (let i = 0; i <= 24; i++) pts.push(pathPoint(path, i / 24, fl), pathPoint(path, i / 24, 1));
+    else if (!some) for (const [x, z] of [[X0, ZF], [X1, ZF], [X0, ZB], [X1, ZB]] as const) pts.push(new THREE.Vector3(x, 0, z));
+    const box = new THREE.Box3().setFromPoints(pts);
     const v: View = {
-      target: new THREE.Vector3(0, fl ? 0 : 1.2, 0),
+      target: some || path ? new THREE.Vector3((box.min.x + box.max.x) / 2, fl ? 0 : (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2) : new THREE.Vector3(0, fl ? 0 : 1.2, 0),
       r: 40,
-      phi: fl ? 1e-4 : (tall ? 44 : 59) * DEG,
+      phi: fl ? 1e-4 : (tall ? 44 : 53) * DEG,
       theta: fl ? 0 : (tall ? 76 : 10) * DEG,
       flat: fl,
       ox: 0,
       oy: 0,
     };
-    // back away until every corner and every plasma is in view
-    const pts = [[X0, ZF], [X1, ZF], [X0, ZB], [X1, ZB]].map(([x, z]) => new THREE.Vector3(x, 0, z));
-    for (const it of items) pts.push(new THREE.Vector3(it.x, topOf(it, fl) + (fl ? 0 : 1.1), it.z - (fl ? 0.9 : 0)));
+    // back away until everything is in view
     const cam = camera.clone();
     cam.clearViewOffset();
-    const top = 1 - (2 * (sheet ? 40 : fl ? 96 : W < 700 || tall ? 150 : 74)) / H;
-    let lo = 10, hi = 170;
+    const quiet = 'open' in root.dataset || 'busy' in root.dataset || some; // the introduction steps aside
+    const head = fl ? 96 : quiet ? 48 : W < 1000 || tall ? intro.offsetHeight + 44 : 64;
+    const base = Math.max(cover.h + 24, foot.offsetHeight + (W < 760 ? 34 : 74));
+    const top = 1 - (2 * head) / H, low = 1 - (2 * base) / H;
+    let lo = 10, hi = 420;
     let mid = { x: 0, y: 0 };
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 24; i++) {
       const r = (lo + hi) / 2;
       cam.position.setFromSphericalCoords(r, v.phi, v.theta).add(v.target);
       cam.lookAt(v.target);
@@ -309,7 +553,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
         x0 = Math.min(x0, tmp.x); x1 = Math.max(x1, tmp.x);
         y0 = Math.min(y0, tmp.y); y1 = Math.max(y1, tmp.y);
       }
-      const padX = W < 700 ? (fl ? 0.21 : 0.17) : 0.12, wide = 2 - 2 * padX - (2 * side) / W, low = 1 - (2 * (sheet ? sheet + 24 : fl ? 112 : 92)) / H;
+      const padX = some ? 0.1 : W < 700 ? (fl ? 0.21 : 0.15) : 0.1, wide = 2 - 2 * padX - (2 * side) / W;
       if (x1 - x0 < wide && y1 - y0 < top + low) hi = r;
       else lo = r;
       mid = { x: (x0 + x1) / 2 + side / W, y: (y0 + y1) / 2 - (top - low) / 2 };
@@ -317,24 +561,24 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     v.r = hi;
     v.ox = (mid.x * W) / 2;
     v.oy = (-mid.y * H) / 2;
+    // the controls must allow this distance, or they pull the camera back in
+    homeR = v.r;
+    controls.maxDistance = v.r * 1.5;
     return v;
   }
   function focusView(it: Item): View {
-    const wide = W > 760;
     const fl = flatGoal;
-    const t = new THREE.Vector3(it.x, topOf(it, fl), it.z);
-    const free = wide ? Math.min(W - panel.w, H * 1.15) : Math.min(W, (H - panel.h) * 1.1);
-    const r = (6.8 * H) / Math.max(free, 120) / 1.05;
+    const t = new THREE.Vector3(it.tx, topOf(it.goal, fl), it.tz);
+    const free = Math.min((W - cover.w) * 1.05, (H - cover.h) * 1.12);
+    const r = (6.8 * SIZE * H) / Math.max(free, 120) / 1.05;
     const c = current();
     const theta = fl ? 0 : Math.max(-35 * DEG, Math.min(35 * DEG, c.theta));
-    return { target: t, r: Math.max(r, 3.4), phi: fl ? 1e-4 : 74 * DEG, theta, flat: fl, ox: wide ? panel.w / 2 : 0, oy: wide ? 0 : panel.h / 2 };
+    return { target: t, r: Math.max(r, 3.4), phi: fl ? 1e-4 : 74 * DEG, theta, flat: fl, ox: cover.w / 2, oy: cover.h / 2 };
   }
-  function probeView(): View {
-    const v = W > 760 ? homeView(flatGoal, panel.w) : homeView(flatGoal, 0, panel.h);
-    // beside a panel the whole map needs more distance than usual; without this the controls pull the camera back in
-    controls.maxDistance = Math.max(homeR, v.r) * 1.5;
-    return v;
-  }
+  const goalView = () => {
+    const hv = homeView();
+    return selected ? focusView(selected) : hv;
+  };
   function cancel() {
     if (tween && !still) tween = null;
   }
@@ -353,10 +597,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
   }
   function reframe(jump = false) {
     resize();
-    const hv = homeView();
-    homeR = hv.r;
-    controls.maxDistance = homeR * 1.5;
-    const to = selected ? focusView(selected) : probe.visible ? probeView() : hv;
+    const to = goalView();
     if (jump) {
       tween = null;
       apply(to);
@@ -373,16 +614,16 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     ray.setFromCamera(ndc, camera);
     let item: Item | null = null, best = Infinity;
     for (const it of items) {
-      if (it.fade < 0.05) continue;
-      const d = ray.ray.distanceToPoint(it.root.position), along = tmp.copy(it.root.position).sub(ray.ray.origin).dot(ray.ray.direction);
-      if (d < 0.9 && along < best) {
-        best = along;
+      if (it.fade < 0.3 || !it.shown) continue;
+      const d = ray.ray.distanceToPoint(it.root.position), reach = tmp.copy(it.root.position).sub(ray.ray.origin).dot(ray.ray.direction);
+      if (d < SIZE && reach < best) {
+        best = reach;
         item = it;
       }
     }
     let floorHit = null;
     if (!item && ray.ray.intersectPlane(plane, hit) && hit.x >= X0 && hit.x <= X1 && hit.z <= ZF && hit.z >= ZB)
-      floorHit = { x: hit.x, z: hit.z, n: hit.x / SX + 19.5, T: -hit.z / SZ + 1.6 };
+      floorHit = { x: hit.x, z: hit.z, n: hit.x / SX + MID, T: -hit.z / SZ + 1.6 };
     return { item, floor: floorHit };
   }
   function hover(it: Item | null) {
@@ -495,37 +736,73 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     const dir = selected ? tmp.copy(selected.root.position).sub(camera.position).clone() : null;
     const reach = dir ? dir.length() : 0;
     dir?.normalize();
-    for (const it of items) {
-      let goal = 1;
+    const now = performance.now();
+    items.forEach((it, i) => {
+      let goal = it.shown ? 1 : 0;
+      if (path && !selected) goal = path.ids.includes(it.s.id) ? 1 : 0.1;
       if (dir && it !== selected) {
         // step aside if standing in the line of sight, otherwise become a pale ghost
-        const rel = tmp.copy(it.root.position).sub(camera.position), along = rel.dot(dir);
-        goal = along > 0 && along < reach + 1.5 && rel.addScaledVector(dir, -along).length() < 2.8 ? 0 : 0.14;
+        const rel = tmp.copy(it.root.position).sub(camera.position), ahead = rel.dot(dir);
+        goal = !it.shown || (ahead > 0 && ahead < reach + 1.5 && rel.addScaledVector(dir, -ahead).length() < 2.8 * SIZE) ? 0 : 0.14;
       }
       it.fade += (goal - it.fade) * ease;
       if (Math.abs(goal - it.fade) < 0.004) it.fade = goal;
       it.model.setFade(it.fade);
-      const y = topOf(it, flat);
-      it.root.position.set(it.x, y, it.z);
+      it.pool.uniforms.uO!.value = Math.max(it.fade, it.shown ? 0.35 : 0.06);
+      it.dot.opacity = it.shown ? 1 : 0.15;
+      // models rise to their height one after another when the page opens, and all together afterwards
+      if (now - born > i * 28) it.y += (it.goal - it.y) * (still ? 1 : 1 - Math.exp(-dt * 4.2));
+      const glide = still ? 1 : 1 - Math.exp(-dt * 4.2);
+      it.mx += (it.tx - it.mx) * glide;
+      it.mz += (it.tz - it.mz) * glide;
+      const y = topOf(it.y, flat), aside = Math.hypot(it.mx - it.x, it.mz - it.z) > 0.1;
+      it.root.position.set(it.mx, y, it.mz);
       it.root.quaternion.copy(q0).slerp(qFlat, flat);
-      it.stem.scale.y = Math.max(y - 0.8 * SIZE * (1 - flat), 0.001);
-      it.stem.visible = flat < 0.9;
-      it.stemMat.opacity = 0.8 * Math.max(it.fade, 0.12) * (1 - flat);
+      // the stem leans if the model had to stand aside, so it always ends at the exact spot
+      const up_ = Math.max(y - 0.8 * SIZE * (1 - flat), 0.001), share = Math.min(up_ / Math.max(y, 0.001), 1);
+      it.stem.matrix.set(1, (it.mx - it.x) * share, 0, it.x, 0, up_, 0, 0, 0, (it.mz - it.z) * share, 1, it.z, 0, 0, 0, 1);
+      it.ticks.matrix.copy(it.stem.matrix);
+      it.stem.visible = it.fade > 0.02 && (flat < 0.9 || aside);
+      it.ticks.visible = it.stem.visible && flat < 0.5;
+      it.stemMat.opacity = 0.8 * Math.max(it.fade, it.shown ? 0.12 : 0) * (aside ? 1 - flat * 0.3 : 1 - flat);
+      const m = it.mark === null ? 0 : it.mark / Math.max(it.y, 0.01);
+      it.ring.visible = it.mark !== null && flat < 0.5 && m < 1 && it.fade > 0.1;
+      if (it.ring.visible) it.ring.position.set(it.x + (it.mx - it.x) * m, it.mark!, it.z + (it.mz - it.z) * m);
       const px = (SIZE * H) / Math.tan(13 * DEG) / Math.max(camera.position.distanceTo(it.root.position), 1);
       it.model.own.uSteps.value = THREE.MathUtils.clamp(px / 6, 30, 64);
-      for (const u of it.model.updates) u(shared.uTime.value);
-    }
+      if (it.fade > 0.02) for (const u of it.model.updates) u(shared.uTime.value);
+      const b = it.beam.material.uniforms;
+      b.uOn!.value += ((waveOn && (!selected || it === selected) ? it.fade : 0) - b.uOn!.value) * ease;
+      b.uT!.value += (it.fate.t - b.uT!.value) * ease;
+      b.uR!.value += (it.fate.r - b.uR!.value) * ease;
+      it.beam.visible = b.uOn!.value > 0.02;
+      if (it.beam.visible) {
+        it.beam.position.copy(it.root.position);
+        it.beam.quaternion.copy(camera.quaternion);
+        it.beam.scale.setScalar(SIZE);
+      }
+    });
+    gate.position.x += (gateGoal - gate.position.x) * ease;
+    gateMat.uniforms.uOn!.value += ((waveOn ? 1 - flat : 0) - gateMat.uniforms.uOn!.value) * ease;
+    gate.visible = waveOn && gate.position.x > X0 && gate.position.x < X1;
+    cutTick.at.x = gate.position.x;
+    if (path) setWalker();
     if (probe.visible) {
-      const y = Math.max(probeHeight * SY * (1 - flat), 0.02);
+      const y = Math.max(probeHeight * (1 - flat), 0.02);
       probeBall.position.y = y;
       probeStem.scale.y = y;
     }
   }
 
-  function layout() {
+  const born = performance.now();
+  function layout(dt: number) {
     // plasma names: nearest first, and a name gives way if it would cover another
     const taken: [number, number, number, number][] = [];
-    const right = W > 760 && (selected || probe.visible) ? W - panel.w : W;
+    const right = W - cover.w;
+    const discs = items.filter((it) => it.fade > 0.5).map((it) => {
+      const q = project(it.root.position);
+      return { it, x: q.x, y: q.y, r: ((SIZE * H) / 2 / Math.tan(13 * DEG) / camera.position.distanceTo(it.root.position)) * 1.05 };
+    });
     const order = [...items].sort((a, b) => (a === hovered ? -1 : b === hovered ? 1 : camera.position.distanceToSquared(a.root.position) - camera.position.distanceToSquared(b.root.position)));
     for (const it of order) {
       const { w, h } = it.size;
@@ -536,33 +813,48 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
         const x = clampX(dx > 0 ? q.x : dx < 0 ? q.x - w : q.x - w / 2), y = dx ? q.y - h / 2 : dy > 0 ? q.y - h : q.y;
         return { x, y, ok: q.ok, free: free(x, y) };
       };
-      // above; if that is taken, underneath; then to either side; then raised over the crowd, on a thin line
+      // Try every place and take the best: near the model, clear of other names, and not in front of another model.
       const above = at(0, TOP[it.s.id] ?? 1.08);
-      let p = above, lead = 0;
-      if (!above.free) {
-        const beside = SPOTS.map(([dx, dy]) => at(dx, dy)).find((s) => s.free && s.ok);
-        if (beside) p = beside;
-        else
-          for (let up = 6; up <= 120 && !p.free; up += 6)
-            if (free(above.x, above.y - up)) {
-              p = { ...above, y: above.y - up, free: true };
-              lead = up;
-            }
+      const place_ = (i: number) => {
+        if (!i) return above;
+        if (i <= SPOTS.length) return at(SPOTS[i - 1]![0], SPOTS[i - 1]![1]);
+        const y = above.y - (i - SPOTS.length) * 9; // raised, on a thin line
+        return { ...above, y, free: free(above.x, y) };
+      };
+      const cost = (i: number, q: { x: number; y: number }) => {
+        let c = i <= SPOTS.length ? i * 0.12 : 0.5 + (i - SPOTS.length) * 0.16;
+        for (const d of discs) {
+          if (d.it === it) continue;
+          const gx = Math.max(q.x - d.x, d.x - q.x - w, 0), gy = Math.max(q.y - d.y, d.y - q.y - h, 0);
+          c += Math.max(0, 1 - Math.hypot(gx, gy) / d.r) * 1.6;
+        }
+        return c + (i === it.slot ? -0.35 : 0); // staying put is worth something, or names flicker as the map turns
+      };
+      let p = above, slot = 0, best = Infinity;
+      for (let i = 0; i <= SPOTS.length + 14; i++) {
+        const q = place_(i);
+        if (!q.free || !q.ok) continue;
+        const c = cost(i, q);
+        if (c < best) (best = c), (p = q), (slot = i);
       }
-      const { x, y } = p;
+      it.slot = slot;
+      const show = it.shown && p.ok && (it === hovered || (it.fade > 0.6 && p.free && !selected));
+      // names glide between places, measured from the model so that they keep up with the camera
+      const c = project(it.root.position), k = still || !it.off ? 1 : 1 - Math.exp(-dt * 11);
+      const goal = { x: p.x - c.x, y: p.y - c.y };
+      it.off = show ? { x: (it.off?.x ?? goal.x) + (goal.x - (it.off?.x ?? goal.x)) * k, y: (it.off?.y ?? goal.y) + (goal.y - (it.off?.y ?? goal.y)) * k } : null;
+      const x = clampX(c.x + (it.off?.x ?? goal.x)), y = c.y + (it.off?.y ?? goal.y);
+      const lead = it.slot > SPOTS.length ? Math.max(0, Math.round(above.y - y)) : 0;
       if (it.lead !== lead) it.label.style.setProperty('--lead', `${(it.lead = lead)}px`);
-      const show = p.ok && (it === hovered || (it.fade > 0.6 && p.free && !selected));
       place(it.label, x, y, show);
-      if (show) taken.push([x - 2, y - 1, x + w + 2, y + h + 1]);
+      if (show) taken.push([p.x - 2, p.y - 1, p.x + w + 2, p.y + h + 1]);
     }
     const hush = selected ? 'hush' : '';
     if (ticks.dataset.state !== hush) ticks.dataset.state = hush;
-    const discs = items.filter((it) => it.fade > 0.5).map((it) => {
-      const q = project(it.root.position);
-      return { x: q.x, y: q.y, r: ((SIZE * H) / 2 / Math.tan(13 * DEG) / camera.position.distanceTo(it.root.position)) * 1.05 };
-    });
-    for (const t of [...fixed, ...lensTicks]) {
+    cutTick.el.hidden = !gate.visible;
+    for (const t of [...fixed, ...lensTicks, ...stopTicks, cutTick]) {
       const p = project(t.at);
+      if (path && t.el.className === 'region') p.ok = false;
       // a line's label steps aside when a plasma stands in front of it
       if (t.el.className === 'contour' && discs.some((d) => Math.hypot(d.x - p.x, d.y - (p.y - 10)) < d.r + 8)) p.ok = false;
       place(t.el, t.el.className === 'axis' ? Math.max(p.x, t.dx < -100 ? 136 : 0) : p.x, p.y, p.ok);
@@ -573,7 +865,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
   let visible = true, raf = 0, last = 0, slow = 0;
   function loop(now: number) {
     raf = requestAnimationFrame(loop);
-    const dt = Math.min((now - last) / 1000, 0.1);
+    const dt = Math.min(Math.max(now - last, 0) / 1000, 0.1);
     last = now;
     step(dt);
     // solids first into a depth map, so glows know what stands in front of them
@@ -583,7 +875,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     camera.layers.set(0);
     renderer.setRenderTarget(null);
     renderer.render(scene, camera);
-    layout();
+    layout(dt);
     // on a slow machine, trade sharpness for smoothness
     slow = dt > 0.03 ? slow + 1 : Math.max(0, slow - 2);
     if (slow > 45 && dpr > 1) {
@@ -618,47 +910,106 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     restoreGuide();
   }
   return {
-    /** Fly to a plasma. `p` is the size of the panel that will cover part of the map. */
-    select(id: string, p: { w: number; h: number }) {
-      panel = p;
+    /** How much of the map a panel hides, in px from the right and from the bottom. */
+    setCover(c: { w: number; h: number }) {
+      cover = c;
+    },
+    /** Fly to a plasma. */
+    select(id: string) {
       probe.visible = false;
       setSelected(id);
       controls.enableRotate = !flatGoal;
-      if (selected) fly(focusView(selected), 1.5);
+      fly(goalView(), 1.5);
     },
-    setProbe(v: { n: number; T: number; L: number }, p: { w: number; h: number }, move: boolean) {
-      panel = p;
+    setProbe(v: { n: number; T: number; L: number }, move: boolean) {
       setSelected(null);
       probe.visible = true;
       probe.position.set(wx(Math.log10(v.n)), 0.004, wz(Math.log10(v.T)));
-      probeHeight = Math.log10(compute(v).sizeRatio);
+      own = { ...v };
+      probeHeight = heightOf(axis.value(own, compute(own)));
       setGuide(probe.position.x, probe.position.z);
-      if (move) fly(probeView(), 1);
+      if (move) fly(goalView(), 1);
     },
+    /** Back to the whole map, or whatever part of it is in use. */
     clear() {
       setSelected(null);
       probe.visible = false;
       setGuide(null);
-      fly(homeView(), 1.4);
+      fly(goalView(), 1.4);
     },
     setLens(k: LensKey) {
       lens = k;
       lensGoal.set(LENSES[k].a, LENSES[k].b, LENSES[k].c);
       makeLensTicks();
     },
+    setHeight(k: HeightKey) {
+      axis = HEIGHTS[k];
+      setGoals();
+      if (own) probeHeight = heightOf(axis.value(own, compute(own)));
+      drawPath();
+      fly(goalView(), 1.4);
+    },
+    /** Show only these plasmas, or all of them. */
+    setShown(ids: Set<string> | null) {
+      for (const it of items) it.shown = !ids || ids.has(it.s.id);
+      fly(goalView(), 1.3);
+    },
+    /** Shine a wave of this frequency (Hz) through everything, or turn it off. */
+    setWave(f: number | null) {
+      if (f !== null) {
+        const col = waveColour(f), nc = cutoffDensity(f);
+        gateGoal = wx(Math.log10(nc));
+        if (!waveOn) gate.position.x = gateGoal;
+        gateMat.uniforms.uCol!.value.set(col);
+        (gateFoot.material as THREE.MeshBasicMaterial).color.set(col);
+        cutTick.el.textContent = `cutoff: ${sci(nc)} per m³`;
+        for (const it of items) {
+          const w = wave(f, compute(it.s), it.s.L);
+          it.fate = { t: Math.sqrt(w.T), r: Math.sqrt(w.R) };
+          it.beam.material.uniforms.uCol!.value.set(col);
+          // a longer wave for a lower frequency: a hint, since the true lengths differ by a factor of 10¹³
+          it.beam.material.uniforms.uK!.value = 5 + ((Math.log10(f) - 5) / 13.6) * 13;
+        }
+      }
+      waveOn = f !== null;
+    },
+    setPath(p: Path | null) {
+      path = p;
+      pathU = 0;
+      drawPath();
+      fly(goalView(), 1.4);
+    },
+    setPathAt(u: number) {
+      pathU = u;
+    },
     setFlat(on: boolean) {
       flatGoal = on ? 1 : 0;
       controls.enableRotate = !on;
       controls.mouseButtons.LEFT = on ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
       controls.touches.ONE = on ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
-      const hv = homeView();
-      homeR = hv.r;
-      controls.maxDistance = homeR * 1.5;
-      fly(selected ? focusView(selected) : probe.visible ? probeView() : hv, 1.5);
+      drawPath();
+      fly(goalView(), 1.5);
+    },
+    /** Fit again after a panel or tray has changed size. */
+    refit() {
+      if (!selected) fly(goalView(), 0.7);
     },
     zoom(k: number) {
       const c = current();
       fly({ ...c, flat: flatGoal, r: THREE.MathUtils.clamp(c.r * k, controls.minDistance, controls.maxDistance) }, 0.35);
+    },
+    getCam(): Cam {
+      const c = current();
+      return [c.target.x, c.target.y, c.target.z, c.r, c.phi, c.theta];
+    },
+    /** Put the camera exactly where a shared link had it. */
+    setCam([x, y, z, r, phi, theta]: Cam) {
+      const to = goalView();
+      fly({ ...to, target: new THREE.Vector3(x, y, z), r: THREE.MathUtils.clamp(r, controls.minDistance, controls.maxDistance), phi: THREE.MathUtils.clamp(phi, 1e-4, 86 * DEG), theta }, 1.3);
+    },
+    /** Names changed size, for example because a wave's fate was added to them. */
+    measure() {
+      for (const it of items) it.size = { w: it.label.offsetWidth, h: it.label.offsetHeight };
     },
   };
 }

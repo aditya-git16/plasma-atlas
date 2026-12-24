@@ -1,4 +1,4 @@
-// The fifteen little models. Apparatus is white with black ink outlines; only the plasma has colour.
+// The little models. Apparatus is white with black ink outlines; only the plasma has colour.
 // Each model fits in a sphere of radius about 1 and stands upright facing +z.
 import * as THREE from 'three';
 import type { Specimen } from './zoo.ts';
@@ -113,6 +113,9 @@ class Kit {
   }
   get uTime() {
     return this.shared.uTime;
+  }
+  get noise() {
+    return this.shared.uNoise;
   }
 }
 
@@ -475,6 +478,192 @@ const BUILD: Record<string, (k: Kit) => void> = {
         float n = nz(p * 1.4 + vec3(uTime * .05)).r;
         d = (exp(-pow(r / .085, 2.)) * 3. + exp(-r * 9.5) * .8 * (.6 + .8 * n)) * on * smoothstep(.6, .35, r);
         col = ramp(1.2 * exp(-pow(r / .09, 2.)) + .3 * exp(-r * 6.));`),
+    );
+  },
+
+  icm(k) {
+    // a cluster of galaxies in a much larger ball of hot gas
+    k.add(
+      k.cloud([1.2, 1.05, 1.1], 2.7, /* glsl */ `
+        float r = length(p * vec3(.88, 1.05, .95));
+        vec3 q = p * .4 + vec3(uTime * .004, .2, uTime * .003);
+        float a = nz(q + (nz(q * .7).rgb - .5) * .5).r, b = nz(q * 2.1).g;
+        d = pow(1. + pow(r / .34, 2.), -1.15) * (.5 + 1.1 * a) * smoothstep(1.06, .55, r) * 1.5;
+        d += .25 * smoothstep(.09, .0, abs(r - .74 - (a - .5) * .4)) * smoothstep(.45, .75, b);
+        col = ramp(1.1 * exp(-r * 3.2) + .55 * b);`),
+    );
+    const g = k.add(new THREE.Group());
+    let seed = 11;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+    for (let i = 0; i < 46; i++) {
+      const r = 0.95 * rnd() ** 0.8, a = rnd() * 6.283, c = rnd() * 2 - 1, q = Math.sqrt(1 - c * c);
+      const size = i < 2 ? 0.06 - i * 0.014 : 0.012 + 0.02 * rnd() ** 2;
+      const m = k.solid(new THREE.SphereGeometry(size, 16, 12), { color: i < 2 ? '#3a3340' : '#222222' });
+      m.position.set(i < 2 ? 0.05 - i * 0.2 : r * q * Math.cos(a), i < 2 ? i * 0.06 : r * c * 0.85, i < 2 ? 0.1 : r * q * Math.sin(a));
+      m.scale.set(1, 0.32 + 0.5 * rnd(), 1);
+      m.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
+      g.add(m);
+    }
+    k.updates.push((t) => (g.rotation.y = t * 0.02));
+  },
+
+  ionosphere(k) {
+    // a piece of the Earth's curve, its glowing layer, and a radio signal that bounces between the two
+    const R = 2.6, cy = -R - 0.42;
+    const land = k.solid(new THREE.SphereGeometry(R, 96, 48, 0, Math.PI * 2, 0, 0.375), { edges: 0 });
+    k.add(land, V(0, cy));
+    k.add(k.ring(Math.sin(0.375) * R, cy + Math.cos(0.375) * R, 0.9));
+    const mast = (a: number) => {
+      const x = Math.sin(a) * R, y = Math.cos(a) * R + cy;
+      k.add(k.line([V(x, y, 0.3), V(x * 1.035, y + 0.2, 0.3)]));
+      k.add(k.line([V(x - 0.05, y, 0.3), V(x * 1.035, y + 0.2, 0.3), V(x + 0.05, y, 0.3)]));
+    };
+    mast(-0.27);
+    mast(0.27);
+    k.add(
+      k.cloud([1.1, 0.5, 1.0], 6, /* glsl */ `
+        vec3 q = p - vec3(0., ${(cy - 0.12).toFixed(3)}, 0.); float h = length(q) - ${R.toFixed(2)};
+        float edge = smoothstep(1.02, .75, length(p.xz));
+        float n = nz(vec3(p.x * .5 + uTime * .012, h * .6, p.z * .5 - uTime * .008)).r, m = nz(vec3(p.xz * 1.4, uTime * .02)).g;
+        float layer = exp(-pow((h - .62 - (n - .5) * .16) / mix(.13, .2, step(.62, h)), 2.));
+        d = (layer * (.35 + 1.1 * n) * (.7 + .5 * m) + .12 * exp(-pow((h - .32) / .05, 2.))) * edge;
+        col = ramp(layer * .85 + (n - .5) * .5);`),
+      V(0, 0.12),
+    );
+    const hop: THREE.Vector3[] = [];
+    for (let i = 0; i <= 40; i++) {
+      const u = i / 40, a = -0.27 + 0.54 * u, h = 0.2 + 0.5 * (1 - Math.abs(2 * u - 1) ** 1.35);
+      hop.push(V(Math.sin(a) * (R + h), Math.cos(a) * (R + h) + cy, 0.3));
+    }
+    k.add(k.line(hop, 0.35));
+    const curve = new THREE.CatmullRomCurve3(hop);
+    const pulses = [0, 1, 2].map(() => k.add(k.solid(new THREE.SphereGeometry(0.026, 16, 12), { color: '#1549a1' })));
+    k.updates.push((t) => pulses.forEach((b, i) => curve.getPointAt((t * 0.28 + i / 3) % 1, b.position)));
+  },
+
+  reentry(k) {
+    // a blunt capsule flying down and to the left, heat shield first
+    const g = k.add(new THREE.Group(), V(-0.12, -0.1), [0, 0, -0.62]);
+    const P = (r: number, y: number) => new THREE.Vector2(r, y);
+    const shield = Array.from({ length: 16 }, (_, i) => P(0.46 * Math.sin((i / 15) * 1.0) / Math.sin(1.0), -0.2 - 0.2 * Math.cos((i / 15) * 1.0) + 0.108));
+    g.add(k.solid(new THREE.LatheGeometry([...shield, P(0.47, -0.17), P(0.17, 0.4), P(0.15, 0.45), P(0.001, 0.46)], 72), { edges: 25 }));
+    for (let i = 0; i < 5; i++) {
+      const a = 0.5 + i * 0.52;
+      const w = k.solid(new THREE.CircleGeometry(0.04, 20), { color: '#222222', open: true });
+      w.position.set(Math.cos(a) * 0.335, 0.1, Math.sin(a) * 0.335);
+      w.lookAt(w.position.clone().multiplyScalar(3).setY(1.2));
+      g.add(w);
+    }
+    g.add(
+      k.cloud([0.98, 1.12, 0.98], 8, /* glsl */ `
+        vec3 q = p + vec3(0., .42, 0.); // the nose is near q.y = 0
+        float r = length(q.xz);
+        float bow = -.33 + .62 * (sqrt(1. + pow(r / .5, 2.)) - 1.) * 1.15; // the shock stands off in front
+        float body = -.12 + .5 * r * r;
+        float n = nz(vec3(q.xz * .9, q.y * .35 - uTime * .7)).r, m = nz(vec3(q.xz * 2.2, q.y * .8 - uTime * 1.6)).g;
+        float layer = smoothstep(bow - .015, bow + .05, q.y) * exp(-max(q.y - bow, 0.) * 5.5);
+        float hot = exp(-r * r * 5.) * smoothstep(bow, bow + .06, q.y) * smoothstep(.12, -.1, q.y);
+        float R = .36 + .1 * q.y, wake = smoothstep(.25, .8, q.y) * exp(-pow(r / max(R * (.55 + .5 * m), .05), 2.)) * (.35 + .9 * n);
+        d = (layer * (.55 + .7 * n) + hot * 1.7 + wake * .55) * smoothstep(1.5, .8, q.y) * smoothstep(.97, .7, r);
+        col = ramp(1.25 * hot + .35 * layer * n + .1); col = mix(col, uA, wake * .5);`),
+    );
+  },
+
+  ccp(k) {
+    for (const s of [-1, 1]) {
+      k.add(k.solid(cyl(0.92, 0.13), { edges: 40 }), V(0, s * 0.5));
+      k.add(k.solid(cyl(0.12, 0.3), { edges: 40 }), V(0, s * 0.7));
+      k.add(k.ring(0.8, s * 0.434, 0.5));
+    }
+    k.add(k.line([V(0.12, 0.82), V(0.75, 0.82), V(0.75, 0.68)], 0.8));
+    // the supply: a circle with one period of a sine in it
+    k.add(k.ring(0.13, 0, 0.9, 'z'), V(0.75, 0.82, 0.02));
+    k.add(k.line(Array.from({ length: 21 }, (_, i) => V(0.67 + i * 0.008, 0.82 + 0.05 * Math.sin((i / 20) * 6.283), 0.02))));
+    k.add(k.line([V(0.12, -0.82), V(0.55, -0.82), V(0.55, -0.92), V(0.47, -0.92), V(0.63, -0.92)], 0.8));
+    k.add(k.glass(new THREE.CylinderGeometry(0.98, 0.98, 0.88, 72, 1, true), 0.6));
+    k.add(
+      k.cloud([0.96, 0.44, 0.96], 5, /* glsl */ `
+        float r = length(p.xz), ph = uTime * 2.6, n = nz(p * .4 + vec3(uTime * .02, 0., uTime * .015)).r;
+        // the dark sheaths breathe in turn, half a cycle apart, as the voltage swings (slowed down enormously)
+        float up = .43 - .11 - .085 * (1. + sin(ph)), down = -.43 + .11 + .085 * (1. - sin(ph));
+        float in_ = smoothstep(up + .035, up - .05, p.y) * smoothstep(down - .035, down + .05, p.y);
+        float rim = exp(-pow((p.y - up + .06) / .05, 2.)) * max(cos(ph), 0.) + exp(-pow((p.y - down - .06) / .05, 2.)) * max(-cos(ph), 0.);
+        d = (in_ * (.42 + .3 * n) + rim * .75) * smoothstep(.95, .72, r);
+        col = ramp(.25 + .35 * n + .6 * rim);`),
+    );
+  },
+
+  dbd(k) {
+    // two plates with glass between them; short sparks at ever-changing places, spreading where they land
+    k.add(k.solid(new THREE.BoxGeometry(1.8, 0.1, 1.1), { edges: 30 }), V(0, 0.56));
+    k.add(k.solid(new THREE.BoxGeometry(1.8, 0.1, 1.1), { edges: 30 }), V(0, -0.56));
+    for (const y of [0.45, -0.45]) {
+      const slab = new THREE.BoxGeometry(1.7, 0.1, 1.02);
+      k.add(k.glass(slab, 0.3), V(0, y));
+      k.add(k.edges(slab, 30, 0.6), V(0, y));
+    }
+    k.add(k.line([V(0, 0.61), V(0, 0.85), V(0.5, 0.85)], 0.8));
+    k.add(k.line([V(0, -0.61), V(0, -0.85), V(0.5, -0.85)], 0.8));
+    k.add(
+      k.cloud([0.84, 0.4, 0.5], 15, /* glsl */ `
+        vec2 g = p.xz * 5.2 + vec2(0., .5), id = floor(g); float heat = 0.;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec2 c = id + vec2(float(i), float(j));
+          float s = fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453);
+          float beat = uTime * (.55 + .5 * s) + s * 9., turn = floor(beat), f = fract(beat);
+          vec2 o = fract(sin(vec2(dot(c + turn * 1.7, vec2(269.5, 183.3)), dot(c + turn * 2.3, vec2(113.5, 271.9)))) * 43758.5453);
+          vec2 at = c + .2 + .6 * o; at.x += (nz(vec3(c * .13, p.y * .5 + turn * .37)).r - .5) * .5;
+          float r = length(g - at), y = abs(p.y) / .4;
+          float life = smoothstep(0., .04, f) * exp(-f * 4.5) * step(.25, fract(s * 7. + turn * .37));
+          float w = mix(.09, .3, pow(y, 7.));
+          heat += life * exp(-pow(r / w, 2.)) * mix(1.5, .85, pow(y, 7.));
+        }
+        d = heat * smoothstep(.5, .46, abs(p.z)) * smoothstep(.84, .8, abs(p.x)) + .035;
+        col = ramp(heat * .95);`),
+    );
+  },
+
+  jupiter(k) {
+    // the planet with a wedge cut out: clouds, molecular hydrogen, metallic hydrogen, and a fuzzy core
+    const R = 0.98, A = 0.2 * Math.PI, B = 0.7 * Math.PI;
+    const skin = new THREE.SphereGeometry(R, 96, 64, Math.PI - A, Math.PI * 1.5);
+    const m = k.solid(skin, { open: true });
+    (m.material as THREE.ShaderMaterial).fragmentShader = /* glsl */ `
+      precision highp sampler3D;
+      uniform vec3 uCol; uniform float uFade, uTime; uniform sampler3D uNoise; varying vec3 vN; varying vec3 vV; varying vec3 vO;
+      void main() {
+        vec3 n = normalize(vN) * (gl_FrontFacing ? 1. : -1.), o = normalize(vO);
+        float a = atan(o.z, o.x), y = o.y;
+        float jet = sin(y * 17.) * .05;
+        vec3 flow = vec3(cos(a + uTime * jet) * .5, y * 1.6, sin(a + uTime * jet) * .5);
+        float w = texture(uNoise, flow * .6).r - .5, t = texture(uNoise, flow * 1.9 + w * .4).g - .5;
+        float band = sin(y * 21. + w * 2.6 + t * 1.7);
+        vec3 c = mix(vec3(.95, .89, .8), vec3(.77, .54, .37), smoothstep(-.15, .75, band) * (.65 + .6 * t));
+        c = mix(c, vec3(.86, .84, .82), smoothstep(.68, .95, abs(y)));
+        vec2 spot = vec2(a - 2.35 + .04 * sin(uTime * .1), (y + .37) * 2.1); // the Great Red Spot
+        c = mix(c, vec3(.78, .34, .22), smoothstep(.27, .17, length(spot)));
+        float l = dot(n, normalize(vec3(-.45, .8, .55)));
+        c *= gl_FrontFacing ? .84 + .2 * l : 1.05;
+        gl_FragColor = vec4(mix(vec3(1.), gl_FrontFacing ? c : vec3(.97), uFade), 1.);
+      }`;
+    const mat = m.material as THREE.ShaderMaterial;
+    mat.uniforms.uTime = k.uTime;
+    mat.uniforms.uNoise = k.noise;
+    mat.vertexShader = mat.vertexShader.replace('varying vec3 vV;', 'varying vec3 vV; varying vec3 vO;').replace('void main() {', 'void main() { vO = position;');
+    k.add(m);
+    for (const a of [A, B]) {
+      const face = k.add(new THREE.Group(), undefined, [0, -a, 0]);
+      for (const [r, c, z] of [[1, '#f1ebe2', 0], [0.82, '#e2a672', 0.002], [0.24, '#9a8f88', 0.004]] as const)
+        for (const s of [1, -1]) face.add(k.solid(new THREE.CircleGeometry(R * r, 64, -Math.PI / 2, Math.PI).translate(0, 0, z * s), { open: true, flat: true, color: c }));
+      for (const [r, o] of [[0.24, 0.5], [0.82, 0.7], [1, 1]] as const)
+        for (const side of [0.006, -0.006]) face.add(k.line(Array.from({ length: 41 }, (_, i) => V(Math.cos(-Math.PI / 2 + (i / 40) * Math.PI) * R * r, Math.sin(-Math.PI / 2 + (i / 40) * Math.PI) * R * r, side)), o));
+    }
+    k.add(k.glass(ball(R * 1.012), 1));
+    k.add(
+      k.cloud([0.8, 0.8, 0.8], 2.6, /* glsl */ `
+        float r = length(p), n = nz(p * .8 + vec3(0., uTime * .02, uTime * .01)).r, m = nz(p * 1.9 - vec3(uTime * .015, 0., 0.)).g;
+        d = smoothstep(.8, .72, r) * smoothstep(.16, .3, r) * (.12 + .8 * smoothstep(.45, .8, n * .6 + m * .5));
+        col = ramp(.9 - r * .8 + (m - .5) * .8);`),
     );
   },
 };
