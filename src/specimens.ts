@@ -2,16 +2,18 @@
 // Each model fits in a sphere of radius about 1 and stands upright facing +z.
 import * as THREE from 'three';
 import type { Specimen } from './zoo.ts';
-import { cloud, threads, type Own, type Shared } from './volume.ts';
+import { cloud, reshape, specks, threads, type Own, type Shared } from './volume.ts';
 
 const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z);
-type Seg = [THREE.Vector3, THREE.Vector3, number];
+type Seg = [THREE.Vector3, THREE.Vector3, number, number?];
+/** The same, but each piece knows how far along it is, from s0 to s1. */
+const run = (pts: THREE.Vector3[], w: number, s0: number, s1: number): Seg[] => chain(pts, w).map(([a, b], i, all) => [a, b, w, s0 + ((s1 - s0) * (i + 1)) / all.length]);
 const chain = (pts: THREE.Vector3[], w = 1): Seg[] => pts.slice(1).map((p, i) => [pts[i]!, p, w]);
 
 /** Drawing tools for one specimen. Everything made here fades together. */
 class Kit {
   group = new THREE.Group();
-  own: Own = { uFade: { value: 1 }, uSteps: { value: 24 } };
+  own: Own;
   updates: ((t: number) => void)[] = [];
   private inks: THREE.LineBasicMaterial[] = [];
   private outline: THREE.ShaderMaterial;
@@ -19,6 +21,7 @@ class Kit {
     private shared: Shared,
     private s: Specimen,
   ) {
+    this.own = { uFade: { value: 1 }, uSteps: { value: 24 }, uLight: { value: new THREE.Vector4() }, uReach: { value: 1 }, uLightCol: { value: new THREE.Color(s.tint[1]) } };
     this.outline = new THREE.ShaderMaterial({
       uniforms: { ...shared, ...this.own },
       side: THREE.BackSide,
@@ -38,6 +41,19 @@ class Kit {
     for (const m of this.inks) m.opacity = (m.userData.o as number) * f;
     this.group.visible = f > 0.02;
   }
+  /** The plasma lights up the apparatus round it, from this point. `strength` may change with time. */
+  light(at: THREE.Vector3, reach: number, strength: number | ((t: number) => number) = 0.6, colour?: string) {
+    const w = V(0, 0);
+    this.own.uReach.value = reach;
+    if (colour) this.own.uLightCol.value.set(colour);
+    this.updates.push((t) => {
+      this.group.localToWorld(w.copy(at));
+      this.own.uLight.value.set(w.x, w.y, w.z, typeof strength === 'number' ? strength : strength(t));
+    });
+  }
+  specks(count: number, size: number, motion: string, colour = this.s.tint[1]) {
+    return specks(this.shared, this.own, count, size, colour, motion);
+  }
   add<T extends THREE.Object3D>(o: T, pos?: THREE.Vector3, rot?: [number, number, number]): T {
     if (pos) o.position.copy(pos);
     if (rot) o.rotation.set(...rot);
@@ -52,7 +68,7 @@ class Kit {
       defines: flat ? { FLAT: 1 } : {},
       vertexShader: `varying vec3 vN; varying vec3 vV; void main() { vec4 m = modelViewMatrix * vec4(position, 1.); vV = m.xyz; vN = normalMatrix * normal; gl_Position = projectionMatrix * m; }`,
       fragmentShader: /* glsl */ `
-        uniform vec3 uCol; uniform float uFade; varying vec3 vN; varying vec3 vV;
+        uniform vec3 uCol, uLightCol; uniform vec4 uLight; uniform float uFade, uReach; varying vec3 vN; varying vec3 vV;
         void main() {
           #ifdef FLAT
           vec3 n = normalize(cross(dFdx(vV), dFdy(vV)));
@@ -60,7 +76,12 @@ class Kit {
           vec3 n = normalize(vN) * (gl_FrontFacing ? 1. : -1.);
           #endif
           float l = dot(n, normalize(vec3(-.45, .8, .55)));
-          gl_FragColor = vec4(mix(vec3(1.), uCol * (.93 + .1 * l) , uFade), 1.);
+          vec3 c = uCol * (.9 + .12 * l);
+          c += .1 * pow(max(dot(n, normalize(vec3(-.35, .6, .8))), 0.), 24.); // a soft highlight
+          vec3 to = (viewMatrix * vec4(uLight.xyz, 1.)).xyz - vV; float far_ = length(to) / uReach;
+          float lit = uLight.w * exp(-far_ * far_) * (.3 + .7 * max(dot(n, normalize(to)), 0.));
+          c *= mix(vec3(1.), uLightCol * .55 + .5, clamp(lit, 0., 1.)); // coloured light on white
+          gl_FragColor = vec4(mix(vec3(1.), c, uFade), 1.);
         }`,
     });
     const mesh = new THREE.Mesh(geo, mat);
@@ -133,6 +154,18 @@ const BUILD: Record<string, (k: Kit) => void> = {
     const earth = k.solid(ball(0.055));
     earth.position.set(Math.cos(0.5) * 1.02, 0, Math.sin(0.5) * 1.02);
     g.add(earth);
+    // the Earth's field: squeezed on the side facing the Sun, drawn out into a tail behind
+    const bubble = new THREE.Group();
+    bubble.position.copy(earth.position);
+    bubble.rotation.y = -0.5;
+    for (const [size, tail] of [[0.12, 0.2], [0.17, 0.42]] as const)
+      for (const up of [1, -1])
+        for (const side of [-1, 1])
+          bubble.add(k.line(Array.from({ length: 25 }, (_, i) => {
+            const a = (i / 24) * Math.PI, q = Math.sin(a) ** 2;
+            return V(side * q * (side < 0 ? size * 0.8 : tail), up * Math.sin(a) * Math.abs(Math.cos(a / 2)) * size * 0.95, 0);
+          }), 0.55));
+    g.add(bubble);
     const N = 1500;
     const a = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
@@ -154,7 +187,12 @@ const BUILD: Record<string, (k: Kit) => void> = {
           void main() {
             float s = fract(position.x + uTime * .035); vR = s;
             float r = mix(.18, 1.22, s), an = position.y + r * 3.4 - uTime * .12;
-            vec4 m = modelViewMatrix * vec4(cos(an) * r, position.z * r * .22, sin(an) * r, 1.);
+            vec3 q = vec3(cos(an) * r, position.z * r * .22, sin(an) * r);
+            vec3 e = q - vec3(cos(.5) * 1.02, 0., sin(.5) * 1.02), out_ = vec3(cos(.5), 0., sin(.5));
+            float ahead = dot(e, out_); // stand off in front, close up slowly behind
+            vec3 side = e - out_ * ahead; float w = .17 * smoothstep(-.17, .02, ahead) * smoothstep(.75, .1, ahead), d = length(side);
+            q += side / max(d, 1e-3) * max(w - d, 0.);
+            vec4 m = modelViewMatrix * vec4(q, 1.);
             gl_Position = projectionMatrix * m;
             gl_PointSize = clamp(projectionMatrix[1][1] * 11. / -m.z, 1.4, 7.);
           }`,
@@ -168,8 +206,8 @@ const BUILD: Record<string, (k: Kit) => void> = {
   nebula(k) {
     k.add(
       k.cloud([1.25, 1, 1.1], 3.6, /* glsl */ `
-        vec3 q = p * .42 + vec3(.1, .37, uTime * .004);
-        vec3 w = nz(q * .8).rgb - .5;
+        vec3 q = wob(p * .42 + vec3(.1, .37, 0.), .16, uTime * .012);
+        vec3 w = nz(q * .8 + uTime * .003).rgb - .5;
         float a = nz(q + w * .5).r, b = nz(q * 2.3 + w * .7).g;
         float r = length(p * vec3(.82, 1.08, .95));
         float m = a * .75 + b * .35;
@@ -191,8 +229,9 @@ const BUILD: Record<string, (k: Kit) => void> = {
     const curtain = (z: number, ph: number, amp: number) => /* glsl */ `{
       float zc = ${z.toFixed(2)} + .2 * sin(p.x * 2.7 + uTime * .22 + ${ph.toFixed(1)}) + .07 * sin(p.x * 6.1 - uTime * .17 + ${ph.toFixed(1)});
       float s = p.z - zc, y = (p.y + .42) / 1.25;
-      float ray = nz(vec3(p.x * .55 + uTime * .006 + ${ph.toFixed(1)}, .3, uTime * .012)).g;
-      float fine = nz(vec3(p.x * 2.1, .7, uTime * .02 + ${ph.toFixed(1)})).r;
+      float ray = nz(vec3(p.x * .55 + uTime * .014 + ${ph.toFixed(1)}, .3, uTime * .02)).g;
+      ray *= .72 + .5 * smoothstep(.35, 1., sin(p.x * 2.2 - uTime * .85 + ${ph.toFixed(1)})); // brightness runs along the curtain
+      float fine = nz(vec3(p.x * 2.6 + .1 * sin(uTime * .3), .7, uTime * .05 + ${ph.toFixed(1)})).r;
       float v = smoothstep(0., .07, y + (ray - .5) * .1) * exp(-max(y, 0.) * mix(4.6, 1.5, ray));
       float q = exp(-s * s * 240.) * v * (.25 + 1.1 * ray) * (.45 + 1.1 * fine) * ${amp.toFixed(2)} * smoothstep(1.12, .7, abs(p.x));
       d += q; hs += q * y; }`;
@@ -200,6 +239,13 @@ const BUILD: Record<string, (k: Kit) => void> = {
       k.cloud([1.15, 0.88, 0.62], 13, `float hs = 0.; ${curtain(0.05, 0, 1)} ${curtain(-0.28, 2.1, 0.55)} float y = hs / max(d, 1e-4); col = mix(mix(uC, uB, smoothstep(.0, .16, y)), uA, smoothstep(.34, .72, y)); d *= smoothstep(.88, .6, p.y);`),
       V(0, 0.02),
     );
+    // electrons streaming down the field lines, and the field lines themselves
+    for (const x of [-0.72, -0.24, 0.24, 0.72]) k.add(k.line([V(x * 1.12, 1.02, -0.1), V(x * 1.04, 0.3, -0.05), V(x, -0.42, 0)], 0.16));
+    k.add(k.specks(150, 0.011, /* glsl */ `
+      float f = fract(h.y + t * (.35 + .3 * h.x)); q.x = (h.x * 2. - 1.) * .95; q.y = mix(1., -.4, f);
+      q.z = (h.z > .5 ? .05 : -.28) + .2 * sin(q.x * 2.7 + t * .22 + (h.z > .5 ? 0. : 2.1)) + .07 * sin(q.x * 6.1 - t * .17 + (h.z > .5 ? 0. : 2.1));
+      a = .55 * smoothstep(0., .25, f) * smoothstep(1., .85, f);`, '#2f9e5a'));
+    k.light(V(0, -0.1, 0), 1.0, (t) => 0.5 + 0.12 * Math.sin(t * 0.9));
   },
 
   corona(k) {
@@ -208,27 +254,35 @@ const BUILD: Record<string, (k: Kit) => void> = {
       k.cloud([1.25, 1.25, 1.25], 4.6, /* glsl */ `
         float r = length(p); vec3 n = p / r;
         if (r > .395 && r < 1.25 && tSolid > 1e5) { // the Moon hides whatever is in front of or behind it
-          float a = nz(n * .33 + vec3(.2, .5, uTime * .004)).r, b = nz(n * 1.5 + vec3(0., 0., .1 - uTime * .003)).g;
+          float a = nz(n * .33 + vec3(.2, .5, uTime * .004)).r;
+          float b = nz(n * 1.5 + n.yzx * .12 * (r - uTime * .06)).g * .7 + nz(n * 2.6 - n * (uTime * .035 - r * .3)).r * .3;
           float belt = pow(1. - abs(n.y * .92 + n.x * .28), 1.5);
           float str = smoothstep(.35, .85, a * .6 + belt * .5) ;
           d = exp(-(r - .4) * mix(9., 2.6, str)) * (.15 + 1.9 * smoothstep(.3, .8, b)) * mix(.7, 1.15, str) * smoothstep(1.24, .7, r);
           col = mix(uB, uA, smoothstep(.4, .85, r)); col = mix(col, uC, smoothstep(.5, .4, r) * .6);
+          float loop_ = smoothstep(.6, .78, nz(n * 1.15 + vec3(.3, uTime * .008, .7)).b) * smoothstep(.475 + .02 * sin(uTime * .7), .41, r);
+          d += loop_ * 4.; col = mix(col, vec3(1., .32, .42), loop_);
         }`),
     );
   },
 
   flame(k) {
     k.add(k.solid(cyl(0.2, 0.62), { edges: 40 }), V(0, -0.62));
+    k.add(k.solid(new THREE.SphereGeometry(0.19, 40, 16, 0, Math.PI * 2, 0, 0.5).scale(1, 0.35, 1), { color: '#fff6e4' }), V(0, -0.372)); // melted wax
     k.add(k.solid(cyl(0.018, 0.13, 0.014, 12), { color: '#222222' }), V(0, -0.25));
+    k.add(k.solid(new THREE.SphereGeometry(0.017, 12, 10), { color: '#ff5a1f' }), V(0, -0.185));
+    k.light(V(0, 0.05, 0), 0.62, (t) => 0.85 + 0.1 * Math.sin(t * 7.3) * Math.sin(t * 2.9));
     k.add(
       k.cloud([0.42, 0.72, 0.42], 9, /* glsl */ `
         float y = (p.y + .5) / 1.05;
-        vec2 sway = (nz(vec3(.1, p.y * .3 - uTime * .22, .3)).rg - .5) * .22 * smoothstep(.15, 1., y);
+        vec2 sway = ((nz(vec3(.1, p.y * .3 - uTime * .3, .3)).rg - .5) * .2 + (nz(vec3(.6, p.y * .9 - uTime * .75, .1)).rg - .5) * .07) * smoothstep(.12, 1., y);
+        y /= 1. + .1 * sin(uTime * 1.7) * sin(uTime * .63) + .05 * sin(uTime * 8.1); // it stretches and shrinks
         float r = length(p.xz - sway);
-        float R = .235 * pow(clamp(y, 0., 1.), .42) * pow(clamp(1. - y, 0., 1.), .75) * 1.5 + 1e-3;
+        float R = .235 * pow(clamp(y, 0., 1.), .42) * pow(clamp(1. - y, 0., 1.), .75) * 1.5 * (1. + .09 * y * sin(p.y * 13. - uTime * 11.)) + 1e-3; // hot gas rises past in waves
         float x = r / R, in_ = step(0., y) * step(y, 1.);
         d = smoothstep(1., .55, x) * in_ * mix(.55, 1.3, smoothstep(.1, .45, y)) + exp(-max(r - R, 0.) * 16.) * .045 * in_ * smoothstep(.0, .3, y) * smoothstep(1., .8, y);
         col = mix(uB, uA, smoothstep(1., .5, x)); col = mix(col, uC, smoothstep(.62, .1, x) * smoothstep(.12, .4, y));
+        d *= 1. - .55 * exp(-pow(length(vec2(r / .05, (y - .13) / .1)), 2.)); // dark round the wick, where wax vapour has not burnt yet
         float blue = smoothstep(.3, .04, y); col = mix(col, vec3(.22, .42, 1.), blue * .9); d *= mix(1., .75, blue);`),
       V(0, 0.18),
     );
@@ -239,7 +293,7 @@ const BUILD: Record<string, (k: Kit) => void> = {
     const N = [V(-0.86, -0.5), V(-0.86, 0.1), V(-0.84, 0.5), V(-0.76, 0.52), V(-0.5, 0.02), V(-0.26, -0.47), V(-0.18, -0.46), V(-0.16, -0.05), V(-0.16, 0.52)];
     const e = [V(0.12, -0.16), V(0.45, -0.13), V(0.72, -0.08), V(0.7, 0.12), V(0.46, 0.22), V(0.2, 0.08), V(0.13, -0.2), V(0.26, -0.45), V(0.52, -0.5), V(0.78, -0.36)];
     const segs: Seg[] = [];
-    for (const [pts, n] of [[N, 17], [e, 19]] as const) {
+    for (const [pts, n] of [[N, 26], [e, 30]] as const) {
       const c = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
       segs.push(...chain(c.getSpacedPoints(n)));
       k.add(k.glass(new THREE.TubeGeometry(c, 140, 0.066, 18), 0.8));
@@ -249,7 +303,8 @@ const BUILD: Record<string, (k: Kit) => void> = {
         cap.quaternion.setFromUnitVectors(V(0, 1), t);
       }
     }
-    k.add(k.threads([1.45, 1.05, 0.5], segs, 0.05, 0.13, `.97 + .03 * sin(uTime * 38.)`));
+    k.add(k.threads([1.45, 1.05, 0.5], segs, 0.05, 0.13, `.97 + .03 * sin(uTime * 38.) - .3 * step(.992, sin(uTime * .9)) * step(0., sin(uTime * 61.))`));
+    k.light(V(0, 0, 0), 1.0, 0.8);
   },
 
   icp(k) {
@@ -272,11 +327,17 @@ const BUILD: Record<string, (k: Kit) => void> = {
         float side = smoothstep(.86, .56, r), top = smoothstep(.45, .32, y);
         float bot = mix(smoothstep(-.46, -.3, y), smoothstep(-.33, -.17, y), smoothstep(.68, .56, r)); // dark sheath over the wafer
         float hot = exp(-(pow((r - .46) / .2, 2.) + pow((y - .2) / .17, 2.)));
-        float n = nz(p * .35 + vec3(uTime * .02, 0., uTime * .013)).r;
-        d = side * top * bot * (.42 + .9 * hot + .35 * (n - .5));
+        float an = atan(p.z, p.x), n = nz(wob(p * .5, .4, uTime * .05) + vec3(0., uTime * .03, 0.)).r;
+        hot *= .9 + .16 * sin(uTime * 3.1) + .25 * (nz(vec3(cos(an - uTime * .35), sin(an - uTime * .35), y) * .4).g - .5);
+        d = side * top * bot * (.42 + .9 * hot + .6 * (n - .5));
         col = ramp(.3 + .62 * hot + .3 * (n - .5));`),
       V(0, -0.1),
     );
+    // ions cross the dark sheath and hit the wafer straight on
+    k.add(k.specks(260, 0.011, /* glsl */ `
+      float f = fract(h.y + t * (.5 + .25 * h.z)), r = .52 * sqrt(h.x), b = h.z * 6.283;
+      q = vec3(cos(b) * r, mix(-.2, -.5, f * f), sin(b) * r); a = .9 * smoothstep(0., .25, f);`, '#8a2fc0'));
+    k.light(V(0, 0.05, 0), 0.95, (t) => 0.7 + 0.08 * Math.sin(t * 3.1));
   },
 
   hall(k) {
@@ -303,12 +364,24 @@ const BUILD: Record<string, (k: Kit) => void> = {
         float R = .45 - .3 * (1. - exp(-out_ * 2.2)), w = .085 + .2 * out_;
         float ring = exp(-pow((r - R) / w, 2.));
         float axis = exp(-pow(r / (.07 + .16 * out_), 2.)) * smoothstep(.12, .5, out_);
-        float n = nz(vec3(p.xy * .4, p.z * .3 - uTime * .22)).r;
-        float ang = atan(p.y, p.x), spoke = .82 + .18 * sin(ang * 3. - uTime * 2.2);
-        d = (ring * mix(1.35 * spoke, .75, smoothstep(.0, .25, out_)) + axis * .6) * exp(-out_ * 1.75) * smoothstep(0., .14, z) * (.75 + .5 * n) * smoothstep(1.65, 1.1, z) * smoothstep(.95, .6, r);
+        float ang = atan(p.y, p.x), spin = ang - uTime * 1.5; // electrons drift round the ring
+        float n = nz(vec3(p.xy / (1. + out_ * 1.6) * .9, p.z * .22 - uTime * .55)).r; // streaks thrown out with the ions
+        float spoke = .62 + .55 * smoothstep(.3, .75, nz(vec3(cos(spin) * .62, sin(spin) * .62, uTime * .06)).g);
+        spoke *= .92 + .1 * sin(uTime * 2.3); // the whole engine breathes
+        d = (ring * mix(1.35 * spoke, .75, smoothstep(.0, .25, out_)) + axis * .6) * exp(-out_ * 1.75) * smoothstep(0., .14, z) * (.5 + 1. * n) * smoothstep(1.65, 1.1, z) * smoothstep(.95, .6, r);
         col = ramp(.95 * ring * exp(-out_ * 3.5) + axis * .4 * exp(-out_) + .12);`);
     plume.position.z = 0.59;
     g.add(plume);
+    g.add(k.specks(420, 0.01, /* glsl */ `
+      float f = fract(h.y + t * (.55 + .2 * h.z)), b = h.x * 6.283, z = f * f * 1.35;
+      float r = .45 + (h.z - .5) * .16 + (h.z - .72) * .75 * z; q = vec3(cos(b) * r, sin(b) * r, .02 + z);
+      a = .8 * smoothstep(0., .08, f) * smoothstep(1., .55, f);`, '#1f6fd0'));
+    // electrons from the cathode bend over to the plume and keep it neutral
+    const bridge = new THREE.CatmullRomCurve3([V(0, 0.84, 0.34), V(0, 0.7, 0.5), V(0, 0.52, 0.62), V(0, 0.36, 0.86)]);
+    const wisp = k.threads([0.3, 0.6, 0.6], chain(bridge.getPoints(9)).map(([a, b, w], i): Seg => [a.sub(V(0, 0.6, 0.6)), b.clone().sub(V(0, 0.6, 0.6)), w * 0.8, i / 9]), 0.012, 0.05, `.3 + .3 * sin(s * 9. - uTime * 6.)`);
+    wisp.position.set(0, 0.6, 0.6);
+    g.add(wisp);
+    k.light(V(-0.02, 0, 0.12), 0.75, (t) => 0.75 + 0.08 * Math.sin(t * 2.3));
   },
 
   appj(k) {
@@ -327,12 +400,15 @@ const BUILD: Record<string, (k: Kit) => void> = {
         float k1 = fract(uTime * .45), k2 = fract(uTime * .45 + .5);
         float b1 = exp(-pow((y - mix(.45, -.72, k1)) / .1, 2.)), b2 = exp(-pow((y - mix(.45, -.72, k2)) / .1, 2.));
         float col_ = exp(-pow(r / (R + .012), 2.)) * smoothstep(.72, .5, y);
-        float foot = exp(-pow((y + .7) / .035, 2.)) * exp(-r * 6.5);
+        float foot = exp(-pow((y + .7) / .035, 2.)) * exp(-r * 6.5), ring = 0.;
+        for (int i = 0; i < 2; i++) { float g = fract((i == 0 ? k1 : k2) + .04); ring += exp(-pow((r - g * 1.5) / .05, 2.)) * smoothstep(.34, .0, g) * step(g, .34); }
+        foot += ring * 1.3 * exp(-pow((y + .7) / .03, 2.)) * (.6 + .8 * nz(vec3(p.xz * 1.6, uTime * .2)).g); // it runs outwards where it lands
         d = col_ * (.42 + .3 * n + 1.1 * (b1 + b2)) + foot * .9 + exp(-r * 13.) * .05 * smoothstep(.3, 0., y);
         d *= smoothstep(-.735, -.72, y);
         col = ramp(.25 + .75 * col_ * (.3 + b1 + b2));`),
       V(0, -0.07),
     );
+    k.light(V(0, -0.45, 0), 0.65, (t) => 0.6 + 0.2 * Math.cos(t * 0.45 * 4 * Math.PI));
   },
 
   arc(k) {
@@ -346,28 +422,65 @@ const BUILD: Record<string, (k: Kit) => void> = {
       k.cloud([0.8, 0.46, 0.8], 7, /* glsl */ `
         float s = clamp((.3 - p.y) / .72, 0., 1.), r = length(p.xz);
         float R = .05 + .34 * pow(s, 1.25);
-        float x = r / R, n = nz(vec3(p.xz * .5, uTime * .15)).r;
+        float x = r / R, n = nz(vec3(p.xz * 1.1 / (.3 + s), p.y * .3 + uTime * .6)).r;
         d = exp(-x * x * 2.) * mix(2.4, .7, s) * smoothstep(.32, .29, p.y) + exp(-max(r - R * .8, 0.) * 7.) * .09 * smoothstep(.45, .1, p.y) * smoothstep(.8, .5, r);
-        d *= .9 + .25 * n;
+        d *= (.62 + .75 * n) * (.95 + .05 * sin(uTime * 23.));
         col = ramp(1.35 * exp(-x * x * .9));`),
       V(0, -0.17),
     );
+    // the pool of melted metal, and the drops that jump out of it
+    k.add(k.solid(new THREE.SphereGeometry(0.27, 48, 16, 0, Math.PI * 2, 0, 0.7).scale(1, 0.16, 1), { color: '#ffb45e' }), V(0, -0.664));
+    k.add(k.specks(90, 0.016, /* glsl */ `
+      float rate = .45 + .4 * h.z, f = fract(h.y + t * rate), life = f / rate, b = h.x * 6.283 + floor(h.y + t * rate) * 2.4;
+      float v = .45 + .75 * h.z; q = vec3(cos(b) * v * life * .7, -.6 + v * 1.5 * life - 1.5 * life * life, sin(b) * v * life * .7);
+      a = step(-.63, q.y) * smoothstep(1., .5, f) * step(.55, fract(h.x * 7.));`, '#f07a18'));
+    k.light(V(0, -0.2, 0), 0.8, (t) => 0.9 + 0.08 * Math.sin(t * 23));
   },
 
   lightning(k) {
     for (const [x, y, z, r] of [[-0.5, 0.78, 0, 0.24], [-0.18, 0.88, 0.06, 0.32], [0.2, 0.86, -0.04, 0.3], [0.52, 0.76, 0.03, 0.22], [0.04, 0.74, 0.16, 0.24], [-0.32, 0.7, 0.14, 0.2]] as const)
       k.add(k.solid(ball(r)), V(x, y, z)).scale.y = 0.72;
     k.add(k.solid(cyl(0.95, 0.07), { edges: 40 }), V(0, -0.9));
-    const main = [V(0.02, 0.66), V(-0.1, 0.48, 0.03), V(0.05, 0.34, -0.02), V(-0.03, 0.18, 0.04), V(0.13, 0.02), V(0.04, -0.14, -0.04), V(0.17, -0.32), V(0.08, -0.48, 0.05), V(0.17, -0.66), V(0.12, -0.86)];
-    const segs = [
-      ...chain(main),
-      ...chain([main[2]!, V(0.24, 0.24, 0.05), V(0.3, 0.08, 0.08), V(0.46, -0.04, 0.05)], 0.5),
-      ...chain([main[4]!, V(-0.14, -0.1, 0.08), V(-0.2, -0.27, 0.06), V(-0.38, -0.4, 0.1)], 0.55),
-      ...chain([main[6]!, V(0.35, -0.44, -0.05), V(0.4, -0.6, -0.08)], 0.4),
-      ...chain([main[1]!, V(-0.3, 0.32, -0.05), V(-0.36, 0.14, -0.06)], 0.4),
-    ];
-    // three quick strokes, then a pause, like the flicker of a real flash
-    k.add(k.threads([1.15, 1.2, 0.8], segs, 0.034, 0.115, `.8 + .4 * max(max(exp(-mod(uTime, 4.6) * 7.), exp(-mod(uTime - .16, 4.6) * 9.) * .8), exp(-mod(uTime - .38, 4.6) * 6.) * .9)`));
+    // the path is new every time: these bends are shaken by a random amount
+    const path = (turn: number): Seg[] => {
+      let seed = 1 + ((turn * 7919 + 101) % 100003);
+      const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646 - 0.5;
+      for (let i = 0; i < 4; i++) rnd();
+      const sh = (x: number, y: number, z = 0, a = 0.17) => V(x + rnd() * a, y + rnd() * a * 0.3, z + rnd() * a);
+      const lean = rnd() * 0.5;
+      const main = Array.from({ length: 13 }, (_, i) => {
+        const u = i / 12;
+        return i ? sh(0.02 + lean * u, 0.66 - 1.52 * u, 0, i === 12 ? 0 : 0.2) : V(0.02, 0.66);
+      });
+      const branch = (at: number, way: number, n: number, w: number) => {
+        const from = main[at]!, pts = [from];
+        for (let i = 1; i <= n; i++) pts.push(sh(from.x + way * i * 0.11, from.y - i * 0.13, from.z + rnd() * 0.1, 0.11));
+        return run(pts, w, at / 12, at / 12 + n * 0.09);
+      };
+      return [...run(main, 1, 0, 1), ...branch(2, 1, 5, 0.5), ...branch(4, -1, 5, 0.55), ...branch(7, 1, 3, 0.42), ...branch(1, -1, 4, 0.4), ...branch(8, -1, 2, 0.36)];
+    };
+    // A dim leader steps down from the cloud. When it touches the ground a bright stroke runs back up the same
+    // path, two weaker strokes follow, and the channel glows as it cools. Really this takes half a second or less.
+    const P = 4.4;
+    const bolt = k.add(
+      k.threads([1.15, 1.2, 0.8], path(0), 0.03, 0.11, /* glsl */ `
+        float T = mod(uTime, ${P.toFixed(1)}), front = floor(T / 1.1 * 16.) / 16.;
+        if (T < 1.1) return step(s, front) * (.26 + .8 * exp(-(front - s) * 14.) * (1. - fract(T / 1.1 * 16.)));
+        float up = step(1. - min(s, 1.), (T - 1.1) / .09);
+        float main_ = exp(-(T - 1.1) * 4.5) * 1.6;
+        float again = step(1.55, T) * exp(-max(T - 1.55, 0.) * 7.) * 1.1 + step(1.95, T) * exp(-max(T - 1.95, 0.) * 6.) * .9;
+        return up * (main_ + again + .62 * smoothstep(4.35, 2.9, T));`),
+    );
+    let turn = 0;
+    k.updates.push((t) => {
+      const now = Math.floor(t / P);
+      if (now !== turn) reshape(bolt, path((turn = now)));
+    });
+    k.light(V(0, 0.1, 0), 1.25, (t) => {
+      const T = t % P;
+      if (T < 1.1) return 0.06;
+      return Math.min(1, 1.1 * Math.exp(-(T - 1.1) * 4.5) + (T > 1.55 ? 0.8 * Math.exp(-(T - 1.55) * 7) : 0) + (T > 1.95 ? 0.7 * Math.exp(-(T - 1.95) * 6) : 0) + 0.15);
+    });
   },
 
   euv(k) {
@@ -380,27 +493,45 @@ const BUILD: Record<string, (k: Kit) => void> = {
     mirror.rotation.z = -Math.PI / 2;
     g.add(mirror);
     for (const a of [0.17, 0.97]) g.add(k.ring(Math.sin(a) * 1.05, -Math.cos(a) * 1.05, 0.95, 'x'));
-    const beam = k.threads([0.85, 0.2, 0.2], chain([V(-0.72, 0), V(0.75, 0)]), 0.011, 0.02, '.85', ['#ff6b5e', '#e5261b', '#e5261b']);
+    // A drop falls into place, a weak pulse flattens it to a disc, and the main pulse turns the disc to plasma.
+    // The real machine does this 50,000 times a second.
+    const P = 2.6;
+    const beam = k.threads([0.85, 0.2, 0.2], chain([V(-0.72, 0), V(0.75, 0)]), 0.011, 0.03, /* glsl */ `
+      float f = mod(uTime, ${P.toFixed(1)}) / ${P.toFixed(1)};
+      return .14 + .55 * exp(-f * 45.) + step(.36, f) * 1.4 * exp(-max(f - .36, 0.) * 22.);`, ['#ff6b5e', '#e5261b', '#e5261b']);
     beam.position.x = -0.78;
     g.add(beam);
     k.add(k.solid(cyl(0.09, 0.2, 0.05, 32), { edges: 40 }).rotateX(Math.PI), V(0, 1.02));
-    const P = 1.6;
     const drops = Array.from({ length: 4 }, () => k.add(k.solid(new THREE.SphereGeometry(0.032, 20, 14))));
+    const disc = k.add(k.solid(new THREE.SphereGeometry(1, 40, 24), { color: '#e9e9ee' }));
+    disc.rotation.y = -0.62;
     k.updates.push((t) => {
       const f = (t % P) / P;
-      drops.forEach((d, i) => {
-        d.position.set(0, (i + 1 - f) * 0.23, 0);
-      });
+      drops.forEach((d, i) => d.position.set(0, (i + 1 - f) * 0.23, 0));
+      disc.visible = f < 0.4;
+      const grow = 1 - Math.exp(-f * 9), gone = 1 - Math.max(0, (f - 0.36) / 0.04);
+      disc.scale.set(0.032 - 0.024 * grow, 0.032 + 0.085 * grow, 0.032 + 0.085 * grow).multiplyScalar(Math.max(gone, 0.01));
+    });
+    k.light(V(0, 0, 0), 0.95, (t) => {
+      const f = (t % P) / P - 0.36;
+      return f < 0 ? 0.12 : 0.12 + 0.88 * Math.exp(-f * 6);
     });
     k.add(
       k.cloud([0.62, 0.62, 0.62], 9, /* glsl */ `
-        float k0 = mod(uTime, ${P.toFixed(1)}) / ${P.toFixed(1)}, on = .55 + .6 * exp(-k0 * 5.);
-        vec3 q = p; q.x += .05; float r = length(q * vec3(.9, 1., 1.));
-        float n = nz(p * .7 + vec3(uTime * .08, 0., 0.)).r;
-        float S = .1 + .07 * (1. - exp(-k0 * 6.));
-        d = (exp(-pow(r / S, 2.)) * 2.2 + exp(-r * 8.5) * .55 * (.5 + n)) * on * smoothstep(.62, .4, r);
-        col = ramp(exp(-pow(r / S, 2.) * .8) * 1.1 + .1);`),
+        float f = mod(uTime, ${P.toFixed(1)}) / ${P.toFixed(1)}, age = f - .36, lit = step(0., age);
+        float on = .2 + lit * 1.5 * exp(-max(age, 0.) * 5.5), g = lit * (1. - exp(-max(age, 0.) * 7.));
+        vec3 q = p; q.xz = mat2(.81, .58, -.58, .81) * q.xz; // along the beam
+        q.x += .16 * g; float r = length(q * vec3(.85, 1., 1.)); // it blows back towards the laser
+        float n = nz(p * .8 / (.5 + g) + vec3(uTime * .05, 0., 0.)).r;
+        float S = .075 + .1 * g;
+        float front = exp(-pow((r - .1 - .42 * g) / (.03 + .05 * g), 2.)) * (1. - g) * lit * (.4 + 1.2 * n);
+        d = (exp(-pow(r / S, 2.)) * 2.4 + exp(-r * mix(16., 7.5, g)) * .6 * (.3 + 1.4 * n) + front * .8) * on * smoothstep(.62, .45, r);
+        col = ramp(exp(-pow(r / S, 2.) * .8) * 1.15 * min(on * 2.2, 1.) + .1 + .3 * front);`),
     );
+    // tin ions flying off after each flash
+    k.add(k.specks(130, 0.01, /* glsl */ `
+      float age = mod(t, ${P.toFixed(1)}) - ${(P * 0.36).toFixed(3)}, c = h.y * 2. - 1., s = sqrt(1. - c * c), b = h.x * 6.283;
+      q = vec3(cos(b) * s, c, sin(b) * s) * (.06 + max(age, 0.) * (.35 + .6 * h.z)); a = step(0., age) * smoothstep(.9, .1, age) * .8;`));
   },
 
   tokamak(k) {
@@ -418,13 +549,23 @@ const BUILD: Record<string, (k: Kit) => void> = {
         float rr = length(p.xz), an = atan(p.z, p.x);
         vec2 q = vec2(rr - .62, p.y / 1.62); q.x += q.y * q.y * .9;
         float r = length(q) / .265, th = atan(q.y, q.x);
-        float fil = nz(vec3(cos(an * 1.) * .3 + th * .12, sin(an) * .3 - th * .1, uTime * .05)).g;
-        float edge = exp(-pow((r - .9) / .1, 2.)) * (.12 + 1.5 * smoothstep(.3, .75, fil));
-        float div = exp(-(pow((rr - .53) / .06, 2.) + pow((p.y + .43) / .05, 2.))) * 1.1;
-        float core = smoothstep(.95, 0., r);
+        // A field line goes round the long way three times for each time round the short way. Ripples in the plasma
+        // stretch along the lines, so they are drawn as functions of the angle that stays fixed along one.
+        float line_ = 3. * th - an + uTime * .55;
+        float fil = nz(vec3(cos(line_) * .55, sin(line_) * .55, r * .5 + uTime * .035)).g, fine = nz(vec3(cos(line_) * 1.35, sin(line_) * 1.35, r * .9 - uTime * .06)).r;
+        fil = fil * .65 + fine * .35;
+        float out_ = .65 + .5 * cos(th); // stronger on the outer side
+        float edge = exp(-pow((r - .9 - .07 * (fil - .5)) / .09, 2.)) * (.1 + 1.9 * smoothstep(.42, .72, fil) * out_);
+        float div = exp(-(pow((rr - .53) / .06, 2.) + pow((p.y + .43) / .05, 2.))) * (.8 + .7 * nz(vec3(cos(an - uTime * .4), sin(an - uTime * .4), uTime * .1) * .6).g);
+        float core = smoothstep(.95, 0., r) * (.8 + .4 * nz(wob(p * .7, .5, uTime * .04)).r);
         d = edge + div + core * .16;
-        col = mix(uA, uB, edge); col = mix(col, uC, core * core); col = mix(col, uB, clamp(div, 0., 1.));`),
+        col = mix(uA, uB, clamp(edge, 0., 1.)); col = mix(col, uC, clamp(core * core, 0., 1.)); col = mix(col, uB, clamp(div, 0., 1.));`),
     );
+    // ions following the twisted field lines
+    k.add(k.specks(260, 0.012, /* glsl */ `
+      float go = t * (.7 + .5 * h.z) * (h.x > .5 ? 1. : -1.), an = h.x * 12.566 + go, th = h.y * 6.283 + go / 3., r = .265 * (.25 + .6 * h.z);
+      float y = r * sin(th), R = .62 + r * cos(th) - .9 * y * y; q = vec3(cos(an) * R, 1.62 * y, sin(an) * R); a = .75;`));
+    k.light(V(0, 0, 0), 1.25, (t) => 0.75 + 0.06 * Math.sin(t * 1.3));
   },
 
   'sun-core'(k) {
@@ -446,11 +587,21 @@ const BUILD: Record<string, (k: Kit) => void> = {
     }
     k.add(k.glass(ball(R * 1.02), 1));
     k.add(
-      k.cloud([0.8, 0.8, 0.8], 7, /* glsl */ `
-        float r = length(p), n = nz(p * .5 + vec3(0., uTime * .015, 0.)).r;
-        d = exp(-pow(r / .2, 2.)) * 1.8 + exp(-r * 5.2) * .75 * (.7 + .6 * n); d *= smoothstep(.8, .5, r);
-        col = ramp(1.15 * exp(-pow(r / .21, 2.)) + .3 * exp(-r * 3.));`),
+      k.cloud([0.98, 0.98, 0.98], 7, /* glsl */ `
+        float r = length(p), n = nz(wob(p * .6, .5, uTime * .03) - p / max(r, .05) * uTime * .02).r;
+        d = exp(-pow(r / .2, 2.)) * 1.8 + exp(-r * 5.2) * .75 * (.7 + .6 * n); d *= smoothstep(.8, .5, r) * (.96 + .06 * sin(uTime * 1.1));
+        // the outer layer boils: hot columns rise between cooler sinking ones
+        float boil = smoothstep(.7, .74, r) * smoothstep(.98, .94, r) * smoothstep(.5, .72, nz(wob(p * 1.1, .6, uTime * .08)).g);
+        // painted close to the two cut faces only, so that the layer below stays clear
+        float face = min(abs(p.x * ${Math.sin(A).toFixed(4)} - p.z * ${Math.cos(A).toFixed(4)}), abs(p.x * ${Math.sin(B).toFixed(4)} - p.z * ${Math.cos(B).toFixed(4)}));
+        boil *= smoothstep(.07, .02, face);
+        d += boil * 1.1; col = mix(ramp(1.15 * exp(-pow(r / .21, 2.)) + .3 * exp(-r * 3.)), uB, boil * .6);`),
     );
+    // energy works its way out from the core
+    k.add(k.specks(220, 0.011, /* glsl */ `
+      float f = fract(h.y + t * (.07 + .05 * h.z)), c = h.z * 2. - 1., s = sqrt(1. - c * c), b = h.x * 6.283, r = mix(.08, .72, f);
+      q = vec3(cos(b) * s, c, sin(b) * s) * r + .02 * sin(vec3(t * 3.1, t * 2.7, t * 3.7) + h * 40.); a = .8 * smoothstep(0., .1, f) * smoothstep(1., .5, f);`));
+    k.light(V(0, 0, 0), 0.62, (t) => 0.75 + 0.05 * Math.sin(t * 1.1));
   },
 
   icf(k) {
@@ -470,14 +621,33 @@ const BUILD: Record<string, (k: Kit) => void> = {
         const a = (i / 6) * Math.PI * 2 + 0.3;
         segs.push([V(s * 1.32, Math.cos(a) * 0.5, Math.sin(a) * 0.5), V(s * (i % 2 ? 0.42 : 0.28), -Math.cos(a) * 0.44, -Math.sin(a) * 0.44), 1]);
       }
-    g.add(k.threads([1.35, 0.62, 0.62], segs, 0.011, 0.02, '.75', ['#9cc4ff', '#3f86ff', '#3f86ff']));
-    g.add(k.glass(ball(0.19), 0.9));
+    g.add(k.threads([1.35, 0.62, 0.62], segs, 0.011, 0.024, `float T = mod(uTime, 6.); return .1 + .95 * smoothstep(0., .5, T) * smoothstep(1.55, 1.3, T);`, ['#9cc4ff', '#3f86ff', '#3f86ff']));
+    // The beams heat the can, its X-rays blow the capsule's skin off, and the rest is driven inwards. It stops in the
+    // middle, flashes, and bursts. The real thing takes about ten billionths of a second.
+    const shell = k.glass(ball(0.19), 0.95);
+    g.add(shell);
+    k.updates.push((t) => {
+      const T = t % 6, u = Math.min(Math.max((T - 0.45) / 1.15, 0), 1);
+      shell.scale.setScalar(T < 5 ? 1 - 0.76 * u ** 2.4 : 1);
+      (shell.material as THREE.ShaderMaterial).uniforms.uInk!.value = T < 1.6 ? 0.95 : 0.95 * Math.min(Math.max(T - 5, 0), 1);
+      shell.visible = T < 1.6 || T > 5;
+    });
+    k.light(V(0, 0, 0), 0.8, (t) => {
+      const T = t % 6;
+      return T < 1.6 ? 0.1 + 0.6 * Math.min(T / 0.6, 1) : 0.1 + 0.9 * Math.exp(-(T - 1.6) * 1.6);
+    });
     g.add(
-      k.cloud([0.6, 0.6, 0.6], 9, /* glsl */ `
-        float r = length(p), k0 = mod(uTime, 5.) / 5., on = .7 + .7 * exp(-k0 * 9.);
-        float n = nz(p * 1.4 + vec3(uTime * .05)).r;
-        d = (exp(-pow(r / .085, 2.)) * 3. + exp(-r * 9.5) * .8 * (.6 + .8 * n)) * on * smoothstep(.6, .35, r);
-        col = ramp(1.2 * exp(-pow(r / .09, 2.)) + .3 * exp(-r * 6.));`),
+      k.cloud([0.6, 0.48, 0.48], 9, /* glsl */ `
+        float T = mod(uTime, 6.), u = clamp((T - .45) / 1.15, 0., 1.), R = .19 * (1. - .76 * pow(u, 2.4)), age = max(T - 1.6, 0.), lit = step(1.6, T);
+        float r = length(p), n = nz(p * 1.5 / (.6 + age * .5) + vec3(uTime * .04)).r;
+        // the skin blowing off while the rest falls in
+        float skin = (1. - lit) * smoothstep(.1, .6, T) * exp(-max(r - R, 0.) * 16.) * smoothstep(R - .03, R + .01, r) * (.4 + 1.1 * n) * .75;
+        float S = .06 + .05 * (1. - exp(-age * 3.)), hot = lit * exp(-pow(r / S, 2.)) * (.45 + 3. * exp(-age * 1.6)) * smoothstep(5.2, 4., T);
+        hot += (1. - lit) * pow(u, 5.) * exp(-pow(r / .05, 2.)) * 2.;
+        float w = .07 + .44 * (1. - exp(-age * 1.9)), burst = lit * exp(-pow((r - w) / (.02 + .05 * age), 2.)) * exp(-age * 1.8) * (.3 + 1.5 * n);
+        float haze = lit * exp(-r * 7.) * (.25 + .8 * exp(-age * 1.3)) * (.4 + 1.1 * n) * smoothstep(5.2, 4., T);
+        d = (skin + hot + burst * 1.2 + haze * .8) * smoothstep(.48, .4, r);
+        col = ramp(.25 + hot * .8 + burst * .3 - skin * .1);`),
     );
   },
 
@@ -486,7 +656,8 @@ const BUILD: Record<string, (k: Kit) => void> = {
     k.add(
       k.cloud([1.2, 1.05, 1.1], 2.7, /* glsl */ `
         float r = length(p * vec3(.88, 1.05, .95));
-        vec3 q = p * .4 + vec3(uTime * .004, .2, uTime * .003);
+        float turn = uTime * .05 * exp(-r * 1.6), cs = cos(turn), sn = sin(turn); // the gas sloshes slowly round the middle
+        vec3 q = wob(vec3(cs * p.x - sn * p.z, p.y, sn * p.x + cs * p.z) * .4, .3, uTime * .02) + vec3(0., .2, 0.);
         float a = nz(q + (nz(q * .7).rgb - .5) * .5).r, b = nz(q * 2.1).g;
         d = pow(1. + pow(r / .34, 2.), -1.15) * (.5 + 1.1 * a) * smoothstep(1.06, .55, r) * 1.5;
         d += .25 * smoothstep(.09, .0, abs(r - .74 - (a - .5) * .4)) * smoothstep(.45, .75, b);
@@ -524,8 +695,10 @@ const BUILD: Record<string, (k: Kit) => void> = {
       k.cloud([1.1, 0.5, 1.0], 6, /* glsl */ `
         vec3 q = p - vec3(0., ${(cy - 0.12).toFixed(3)}, 0.); float h = length(q) - ${R.toFixed(2)};
         float edge = smoothstep(1.02, .75, length(p.xz));
-        float n = nz(vec3(p.x * .5 + uTime * .012, h * .6, p.z * .5 - uTime * .008)).r, m = nz(vec3(p.xz * 1.4, uTime * .02)).g;
-        float layer = exp(-pow((h - .62 - (n - .5) * .16) / mix(.13, .2, step(.62, h)), 2.));
+        vec3 s = wob(vec3(p.x * .5 + uTime * .02, h * .6, p.z * .5 - uTime * .012), .3, uTime * .03);
+        float n = nz(s).r, m = nz(s * 2.8 + vec3(0., uTime * .02, 0.)).g;
+        float wave_ = .035 * sin(p.x * 5. + p.z * 2. - uTime * .8); // slow waves travel through the layer
+        float layer = exp(-pow((h - .62 - wave_ - (n - .5) * .16) / mix(.13, .2, step(.62, h)), 2.));
         d = (layer * (.35 + 1.1 * n) * (.7 + .5 * m) + .12 * exp(-pow((h - .32) / .05, 2.))) * edge;
         col = ramp(layer * .85 + (n - .5) * .5);`),
       V(0, 0.12),
@@ -537,8 +710,10 @@ const BUILD: Record<string, (k: Kit) => void> = {
     }
     k.add(k.line(hop, 0.35));
     const curve = new THREE.CatmullRomCurve3(hop);
-    const pulses = [0, 1, 2].map(() => k.add(k.solid(new THREE.SphereGeometry(0.026, 16, 12), { color: '#1549a1' })));
-    k.updates.push((t) => pulses.forEach((b, i) => curve.getPointAt((t * 0.28 + i / 3) % 1, b.position)));
+    // each pulse is a short train of waves, brightest in front
+    const pulses = Array.from({ length: 18 }, (_, i) => k.add(k.solid(new THREE.SphereGeometry(0.026 * (1 - (i % 6) * 0.13), 16, 12), { color: '#1549a1' })));
+    k.updates.push((t) => pulses.forEach((b, i) => curve.getPointAt((t * 0.22 + Math.floor(i / 6) / 3 + 1 - (i % 6) * 0.018) % 1, b.position)));
+    k.light(V(0, 0.3, 0), 0.9, 0.35);
   },
 
   reentry(k) {
@@ -560,13 +735,19 @@ const BUILD: Record<string, (k: Kit) => void> = {
         float r = length(q.xz);
         float bow = -.33 + .62 * (sqrt(1. + pow(r / .5, 2.)) - 1.) * 1.15; // the shock stands off in front
         float body = -.12 + .5 * r * r;
-        float n = nz(vec3(q.xz * .9, q.y * .35 - uTime * .7)).r, m = nz(vec3(q.xz * 2.2, q.y * .8 - uTime * 1.6)).g;
+        vec3 f = vec3(q.xz * .9, q.y * .35 - uTime * .7); f.xy += (nz(vec3(q.xz * .5, q.y * .5 - uTime * .45)).rg - .5) * .5 * smoothstep(.1, .8, q.y); // the wake tumbles
+        float n = nz(f).r, m = nz(vec3(q.xz * 2.2, q.y * .8 - uTime * 1.6)).g;
         float layer = smoothstep(bow - .015, bow + .05, q.y) * exp(-max(q.y - bow, 0.) * 5.5);
         float hot = exp(-r * r * 5.) * smoothstep(bow, bow + .06, q.y) * smoothstep(.12, -.1, q.y);
         float R = .36 + .1 * q.y, wake = smoothstep(.25, .8, q.y) * exp(-pow(r / max(R * (.55 + .5 * m), .05), 2.)) * (.35 + .9 * n);
         d = (layer * (.55 + .7 * n) + hot * 1.7 + wake * .55) * smoothstep(1.5, .8, q.y) * smoothstep(.97, .7, r);
         col = ramp(1.25 * hot + .35 * layer * n + .1); col = mix(col, uA, wake * .5);`),
     );
+    // glowing flecks worn off the shield
+    g.add(k.specks(150, 0.013, /* glsl */ `
+      float f = fract(h.y + t * (.7 + .6 * h.z)), b = h.x * 6.283, y = mix(-.36, 1.0, f), r = mix(.12 + .3 * h.z, .46 - .16 * h.z, smoothstep(0., .22, f)) + .05 * sin(t * 5. + h.x * 50.) * f;
+      q = vec3(cos(b) * r, y, sin(b) * r); a = smoothstep(0., .05, f) * smoothstep(1., .3, f) * .9;`, '#f0601a'));
+    k.light(V(-0.37, -0.45), 0.72, (t) => 0.95 + 0.05 * Math.sin(t * 13));
   },
 
   ccp(k) {
@@ -583,7 +764,7 @@ const BUILD: Record<string, (k: Kit) => void> = {
     k.add(k.glass(new THREE.CylinderGeometry(0.98, 0.98, 0.88, 72, 1, true), 0.6));
     k.add(
       k.cloud([0.96, 0.44, 0.96], 5, /* glsl */ `
-        float r = length(p.xz), ph = uTime * 2.6, n = nz(p * .4 + vec3(uTime * .02, 0., uTime * .015)).r;
+        float r = length(p.xz), ph = uTime * 2.6, n = nz(wob(p * .5, .4, uTime * .05)).r;
         // the dark sheaths breathe in turn, half a cycle apart, as the voltage swings (slowed down enormously)
         float up = .43 - .11 - .085 * (1. + sin(ph)), down = -.43 + .11 + .085 * (1. - sin(ph));
         float in_ = smoothstep(up + .035, up - .05, p.y) * smoothstep(down - .035, down + .05, p.y);
@@ -591,6 +772,11 @@ const BUILD: Record<string, (k: Kit) => void> = {
         d = (in_ * (.42 + .3 * n) + rim * .75) * smoothstep(.95, .72, r);
         col = ramp(.25 + .35 * n + .6 * rim);`),
     );
+    // ions cross the sheaths steadily and hit both plates
+    k.add(k.specks(300, 0.011, /* glsl */ `
+      float f = fract(h.y + t * (.45 + .2 * h.z)), r = .8 * sqrt(h.x), b = h.z * 6.283, w = fract(h.x * 91.) > .5 ? 1. : -1.;
+      q = vec3(cos(b) * r, w * mix(.2, .43, f * f), sin(b) * r); a = .85 * smoothstep(0., .3, f);`, '#7a3ac8'));
+    k.light(V(0, 0, 0), 0.95, (t) => 0.6 + 0.06 * Math.sin(t * 5.2));
   },
 
   dbd(k) {
@@ -615,12 +801,14 @@ const BUILD: Record<string, (k: Kit) => void> = {
           vec2 at = c + .2 + .6 * o; at.x += (nz(vec3(c * .13, p.y * .5 + turn * .37)).r - .5) * .5;
           float r = length(g - at), y = abs(p.y) / .4;
           float life = smoothstep(0., .04, f) * exp(-f * 4.5) * step(.25, fract(s * 7. + turn * .37));
-          float w = mix(.09, .3, pow(y, 7.));
+          float w = mix(.075, .3 * (.6 + .4 * smoothstep(0., .3, f)), pow(y, 7.)); // the foot spreads over the glass
+          w *= 1. + .5 * pow(y, 7.) * cos(6. * atan(g.y - at.y, g.x - at.x) + s * 20.);
           heat += life * exp(-pow(r / w, 2.)) * mix(1.5, .85, pow(y, 7.));
         }
         d = heat * smoothstep(.5, .46, abs(p.z)) * smoothstep(.84, .8, abs(p.x)) + .035;
         col = ramp(heat * .95);`),
     );
+    k.light(V(0, 0, 0), 0.8, (t) => 0.42 + 0.12 * Math.sin(t * 9.1) * Math.sin(t * 5.3));
   },
 
   jupiter(k) {
@@ -636,7 +824,9 @@ const BUILD: Record<string, (k: Kit) => void> = {
         float a = atan(o.z, o.x), y = o.y;
         float jet = sin(y * 17.) * .05;
         vec3 flow = vec3(cos(a + uTime * jet) * .5, y * 1.6, sin(a + uTime * jet) * .5);
-        float w = texture(uNoise, flow * .6).r - .5, t = texture(uNoise, flow * 1.9 + w * .4).g - .5;
+        float w = texture(uNoise, flow * .6 + uTime * .002).r - .5;
+        vec3 curl = texture(uNoise, flow * 1.1 + vec3(0., uTime * .004, 0.)).rgb - .5; // eddies along the edges of the bands
+        float t = texture(uNoise, flow * 1.9 + curl * .45 + w * .3).g - .5;
         float band = sin(y * 21. + w * 2.6 + t * 1.7);
         vec3 c = mix(vec3(.95, .89, .8), vec3(.77, .54, .37), smoothstep(-.15, .75, band) * (.65 + .6 * t));
         c = mix(c, vec3(.86, .84, .82), smoothstep(.68, .95, abs(y)));
@@ -661,7 +851,7 @@ const BUILD: Record<string, (k: Kit) => void> = {
     k.add(k.glass(ball(R * 1.012), 1));
     k.add(
       k.cloud([0.8, 0.8, 0.8], 2.6, /* glsl */ `
-        float r = length(p), n = nz(p * .8 + vec3(0., uTime * .02, uTime * .01)).r, m = nz(p * 1.9 - vec3(uTime * .015, 0., 0.)).g;
+        float r = length(p), n = nz(wob(p * .8, .6, uTime * .05)).r, m = nz(wob(p * 1.9, .5, uTime * .07)).g;
         d = smoothstep(.8, .72, r) * smoothstep(.16, .3, r) * (.12 + .8 * smoothstep(.45, .8, n * .6 + m * .5));
         col = ramp(.9 - r * .8 + (m - .5) * .8);`),
     );

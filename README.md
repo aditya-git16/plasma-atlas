@@ -58,7 +58,7 @@ To add a plasma, add an entry to `src/zoo.ts` and a model with the same `id` in 
 - Magnetic fields are given only where a value is known. Gyroradius and beta are checked against the NRL formulary.
 - Inside Jupiter the electrons are quantum, so its classical numbers are only labels.
 - Paths join known points with straight lines; the values between them are a guide, not data.
-- The models, glow and motion are illustrations. They are not to scale and do not solve any plasma equations.
+- The models, glow and motion are illustrations. They are not to scale and do not solve any plasma equations. Fast events are slowed down enormously: the fusion capsule, the tin droplet, the RF sheaths and lightning.
 
 ## Licence
 
