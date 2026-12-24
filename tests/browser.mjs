@@ -29,6 +29,16 @@ async function visit(name, { hash = '', args = gpu, ...context }, use) {
   }
 }
 const title = (page) => page.locator('[data-panel] h2').textContent();
+const hiddenNames = (page) => page.evaluate(() => [...document.querySelectorAll('.labels button')].filter((e) => e.style.visibility !== 'visible').map((e) => e.dataset.id));
+/** Names, ticks and buttons that the open side panel covers, or that the left edge cuts off. */
+const covered = (page) =>
+  page.evaluate(() => {
+    const edge = document.querySelector('[data-panel]').getBoundingClientRect().left;
+    return [...document.querySelectorAll('.labels button, .ticks span, .bar button')]
+      .filter((e) => getComputedStyle(e).visibility === 'visible')
+      .filter((e) => e.getBoundingClientRect().right > edge + 1 || e.getBoundingClientRect().left < -1)
+      .map((e) => e.textContent);
+  });
 
 const checks = [
   visit('whole map, line modes, 2D', {}, async (page, shot) => {
@@ -59,6 +69,28 @@ const checks = [
     await page.waitForTimeout(1300);
     await shot('own');
   }),
+  ...[[1440, 900], [900, 700], [820, 1100], [780, 900]].map(([width, height]) =>
+    visit(`names and panel at ${width} px`, { viewport: { width, height } }, async (page, shot) => {
+      assert.deepEqual(await hiddenNames(page), [], 'every plasma is named');
+      await page.evaluate(() => (location.hash = 'icp'));
+      await page.waitForTimeout(1700);
+      await page.click('[data-act=tweak]');
+      await page.waitForTimeout(1400);
+      assert.deepEqual(await covered(page), [], 'nothing is behind the panel');
+      assert.deepEqual(await hiddenNames(page), [], 'every plasma is named beside the panel');
+      await shot(`panel-${width}`);
+    }),
+  ),
+  visit('dragging from a name selects no text', {}, async (page) => {
+    for (const start of ['[data-id=tokamak]', '.bar span']) {
+      const b = await page.locator(start).first().boundingBox();
+      await page.mouse.move(b.x + 8, b.y + 8);
+      await page.mouse.down();
+      await page.mouse.move(700, 500, { steps: 8 });
+      assert.equal(await page.evaluate(() => getSelection().toString()), '', start);
+      await page.mouse.up();
+    }
+  }),
   visit('scroll and keyboard', {}, async (page) => {
     await page.mouse.move(640, 420);
     await page.mouse.wheel(0, 300);
@@ -75,6 +107,7 @@ const checks = [
   }),
   visit('phone', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }, async (page, shot) => {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scrolling');
+    assert.deepEqual(await hiddenNames(page), [], 'every plasma is named');
     await shot('phone');
   }),
   visit('reduced motion', { hash: '#icp', reducedMotion: 'reduce' }, async (page) => {

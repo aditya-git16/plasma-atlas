@@ -29,6 +29,7 @@ interface Item {
   fade: number;
   label: HTMLElement;
   size: { w: number; h: number };
+  lead: number; // px its name is raised above its usual place
 }
 interface View {
   target: THREE.Vector3;
@@ -48,6 +49,8 @@ const LENS_NAME: Record<LensKey, string> = { debye: 'Debye length', frequency: '
 const LENS_TITLE: Record<LensKey, string> = { debye: 'Debye length', frequency: 'Plasma frequency', number: 'Electrons per Debye sphere' };
 /** Height of each model's top, where its name sits, if it is not about 1. */
 const TOP: Record<string, number> = { flame: 0.86, neon: 0.72, icp: 0.96, corona: 0.95, nebula: 0.95, icf: 0.75, 'solar-wind': 0.85, tokamak: 0.9 };
+/** Where else a name can go, in model sizes right and up from the middle, when the place above is taken. */
+const SPOTS: [number, number][] = [[0, -1.02], [0.8, 0], [-0.8, 0], [0.7, -0.7], [-0.7, -0.7], [0.7, 0.7], [-0.7, 0.7]];
 const LENS_STEP: Record<LensKey, number> = { debye: 1, frequency: 1, number: 2 };
 
 export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: MapEvents) {
@@ -162,7 +165,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     scene.add(dot);
 
     const label = labels.querySelector<HTMLElement>(`[data-id="${s.id}"]`)!;
-    return { s, model, root: g, x, z, height, stem, stemMat, fade: 1, label, size: { w: 0, h: 0 } };
+    return { s, model, root: g, x, z, height, stem, stemMat, fade: 1, label, size: { w: 0, h: 0 }, lead: 0 };
   });
 
   // ── your own plasma ─────────────────────────────────────────
@@ -292,7 +295,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     for (const it of items) pts.push(new THREE.Vector3(it.x, topOf(it, fl) + (fl ? 0 : 1.1), it.z - (fl ? 0.9 : 0)));
     const cam = camera.clone();
     cam.clearViewOffset();
-    const top = 1 - (2 * (sheet ? 40 : fl ? 96 : W < 700 ? 150 : 74)) / H;
+    const top = 1 - (2 * (sheet ? 40 : fl ? 96 : W < 700 || tall ? 150 : 74)) / H;
     let lo = 10, hi = 170;
     let mid = { x: 0, y: 0 };
     for (let i = 0; i < 22; i++) {
@@ -306,7 +309,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
         x0 = Math.min(x0, tmp.x); x1 = Math.max(x1, tmp.x);
         y0 = Math.min(y0, tmp.y); y1 = Math.max(y1, tmp.y);
       }
-      const padX = W < 700 ? 0.17 : 0.12, wide = 2 - 2 * padX - (2 * side) / W, low = 1 - (2 * (sheet ? sheet + 24 : fl ? 112 : 92)) / H;
+      const padX = W < 700 ? (fl ? 0.21 : 0.17) : 0.12, wide = 2 - 2 * padX - (2 * side) / W, low = 1 - (2 * (sheet ? sheet + 24 : fl ? 112 : 92)) / H;
       if (x1 - x0 < wide && y1 - y0 < top + low) hi = r;
       else lo = r;
       mid = { x: (x0 + x1) / 2 + side / W, y: (y0 + y1) / 2 - (top - low) / 2 };
@@ -327,7 +330,10 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     return { target: t, r: Math.max(r, 3.4), phi: fl ? 1e-4 : 74 * DEG, theta, flat: fl, ox: wide ? panel.w / 2 : 0, oy: wide ? 0 : panel.h / 2 };
   }
   function probeView(): View {
-    return W > 760 ? homeView(flatGoal, panel.w) : homeView(flatGoal, 0, panel.h);
+    const v = W > 760 ? homeView(flatGoal, panel.w) : homeView(flatGoal, 0, panel.h);
+    // beside a panel the whole map needs more distance than usual; without this the controls pull the camera back in
+    controls.maxDistance = Math.max(homeR, v.r) * 1.5;
+    return v;
   }
   function cancel() {
     if (tween && !still) tween = null;
@@ -519,19 +525,33 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
   function layout() {
     // plasma names: nearest first, and a name gives way if it would cover another
     const taken: [number, number, number, number][] = [];
+    const right = W > 760 && (selected || probe.visible) ? W - panel.w : W;
     const order = [...items].sort((a, b) => (a === hovered ? -1 : b === hovered ? 1 : camera.position.distanceToSquared(a.root.position) - camera.position.distanceToSquared(b.root.position)));
     for (const it of order) {
       const { w, h } = it.size;
-      const at = (dy: number) => {
-        const q = project(up.set(0, SIZE * dy, 0).applyQuaternion(it.root.quaternion).add(it.root.position));
-        const x = q.x - w / 2, y = dy > 0 ? q.y - h : q.y;
-        return { x, y, ok: q.ok, free: !taken.some(([a, b, c, d]) => x < c && x + w > a && y < d && y + h > b) };
+      const clampX = (x: number) => Math.max(4, Math.min(right - w - 4, x)); // keep names on the visible part of the map
+      const free = (x: number, y: number) => !taken.some(([a, b, c, d]) => x < c && x + w > a && y < d && y + h > b);
+      const at = (dx: number, dy: number) => {
+        const q = project(up.set(SIZE * dx, SIZE * dy, 0).applyQuaternion(it.root.quaternion).add(it.root.position));
+        const x = clampX(dx > 0 ? q.x : dx < 0 ? q.x - w : q.x - w / 2), y = dx ? q.y - h / 2 : dy > 0 ? q.y - h : q.y;
+        return { x, y, ok: q.ok, free: free(x, y) };
       };
-      let p = at(TOP[it.s.id] ?? 1.08);
-      if (!p.free) p = at(-1.02); // above is taken: hang the name underneath
-      const { y, free } = p;
-      const x = Math.max(4, Math.min(W - w - 4, p.x)); // keep names inside the screen
-      const show = p.ok && (it === hovered || (it.fade > 0.6 && free && !selected));
+      // above; if that is taken, underneath; then to either side; then raised over the crowd, on a thin line
+      const above = at(0, TOP[it.s.id] ?? 1.08);
+      let p = above, lead = 0;
+      if (!above.free) {
+        const beside = SPOTS.map(([dx, dy]) => at(dx, dy)).find((s) => s.free && s.ok);
+        if (beside) p = beside;
+        else
+          for (let up = 6; up <= 120 && !p.free; up += 6)
+            if (free(above.x, above.y - up)) {
+              p = { ...above, y: above.y - up, free: true };
+              lead = up;
+            }
+      }
+      const { x, y } = p;
+      if (it.lead !== lead) it.label.style.setProperty('--lead', `${(it.lead = lead)}px`);
+      const show = p.ok && (it === hovered || (it.fade > 0.6 && p.free && !selected));
       place(it.label, x, y, show);
       if (show) taken.push([x - 2, y - 1, x + w + 2, y + h + 1]);
     }

@@ -97,6 +97,9 @@ button {
   background: #fff;
   color: #111;
   line-height: 1.4;
+  /* a drag turns the map, so it must not select the names it passes over */
+  -webkit-user-select: none;
+  user-select: none;
 }
 .plasma canvas {
   position: absolute;
@@ -156,6 +159,16 @@ button {
   padding: 2px 4px;
   white-space: nowrap;
   text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff;
+}
+/* a raised name keeps a line down to its plasma */
+.plasma .labels button::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  height: var(--lead, 0);
+  border-left: 1px solid #777;
+  pointer-events: none;
 }
 .plasma .labels small {
   display: none;
@@ -254,6 +267,8 @@ button {
   border-left: 1px solid #111;
   padding: 20px 24px 28px;
   font-size: 14px;
+  -webkit-user-select: text;
+  user-select: text;
 }
 .plasma .close {
   position: sticky;
@@ -420,6 +435,12 @@ button {
   display: none;
 }
 
+@media (min-width: 761px) {
+  /* keep the buttons clear of the side panel */
+  .plasma[data-open] .bar {
+    right: 376px;
+  }
+}
 @media (max-width: 760px) {
   .plasma .intro {
     top: 12px;
