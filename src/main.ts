@@ -168,7 +168,7 @@ function setLens(k: LensKey) {
 function setHeight(k: HeightKey) {
   const moved = state.height !== k;
   heightSelect.value = state.height = k;
-  $('[data-height-says]').textContent = HEIGHTS[k].say;
+  heightSelect.title = HEIGHTS[k].say;
   for (const s of ZOO) {
     const v = HEIGHTS[k].value(s, compute(s)), extra = $(`[data-id="${s.id}"] small`);
     extra.innerHTML = `${sci(s.n)} per m³, ${fmtTemp(s.T)}<br>${k === 'debye' ? `Debye length ${fmtLength(compute(s).debye)}` : v === null ? 'no field given' : HEIGHTS[k].format(10 ** v)}`;

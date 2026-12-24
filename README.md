@@ -1,10 +1,10 @@
-# The plasma zoo
+# Plasma Atlas
 
 An interactive 3D map of twenty-one plasmas, from a candle flame and a neon sign to a tokamak and the centre of the Sun. It runs entirely in the browser.
 
-**Live:** https://aditya-git16.github.io/plasma-zoo/
+**Live:** https://aditya-git16.github.io/plasma-atlas/
 
-![The plasma zoo](docs/screenshot.png)
+![Plasma Atlas](docs/screenshot.png)
 
 - **Right** is denser, **back** is hotter.
 - **Height** is how many Debye lengths fit across the plasma, in powers of ten. It can also show electron pressure, collisions or magnetic field.
