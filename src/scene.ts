@@ -9,9 +9,9 @@ import { buildSpecimen, type Model } from './specimens.ts';
 import { noiseTexture, type Shared } from './volume.ts';
 
 export const RANGE = { n: [2, 33], T: [-1.5, 4.7] } as const; // log₁₀ of m⁻³ and eV
-const SX = 1.4, SZ = 3.9, SIZE = 1.15;
+export const SX = 1.95, SZ = 6.2, SIZE = 1.32;
 /** world height of the top of whichever axis is in use, and how far apart two models must stand */
-const TALL = 8.6, APART = 2.05 * SIZE;
+const TALL = 9.6, APART = 2.45 * SIZE;
 const MID = (RANGE.n[0] + RANGE.n[1]) / 2;
 const wx = (logn: number) => (logn - MID) * SX;
 const wz = (logT: number) => -(logT - 1.6) * SZ;
@@ -51,7 +51,7 @@ interface Item {
   size: { w: number; h: number };
   lead: number; // px its name is raised above its usual place
   slot: number; // which place its name is in
-  off: { x: number; y: number } | null; // where its name is drawn, measured from the model
+  off: { x: number; y: number; vx: number; vy: number } | null; // where its name is drawn, measured from the model
 }
 interface View {
   target: THREE.Vector3;
@@ -114,7 +114,7 @@ export function standApart(at: { x: number; y: number; z: number }[], gap = APAR
 /** Radio in blue, infrared in dark red, visible light in its own colour, everything shorter in violet. */
 export function waveColour(f: number): string {
   const nm = (C / f) * 1e9;
-  if (nm > 1e6) return '#1549a1';
+  if (nm > 1e6) return '#3b82e6';
   if (nm > 700) return '#9c1c1c';
   if (nm < 400) return '#6a1fa8';
   const stops: [number, number, number, number][] = [[400, 95, 20, 190], [450, 30, 60, 230], [490, 0, 150, 190], [530, 20, 160, 40], [580, 200, 160, 0], [620, 230, 90, 0], [700, 190, 10, 10]];
@@ -149,7 +149,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
   // ── floor ───────────────────────────────────────────────────
   let lens: LensKey = 'debye';
   const L0 = LENSES[lens];
-  const floorU = { uLens: { value: new THREE.Vector3(L0.a, L0.b, L0.c) }, uStep: { value: 1 }, uFlat: { value: 0 } };
+  const floorU = { uLens: { value: new THREE.Vector3(L0.a, L0.b, L0.c) }, uStep: { value: 1 }, uTime: shared.uTime, uWave: { value: 0 }, uCut: { value: 0 }, uWCol: { value: new THREE.Color('#3b82e6') } };
   const floorGeo = new THREE.PlaneGeometry(X1 - X0, ZF - ZB).rotateX(-Math.PI / 2).translate((X0 + X1) / 2, 0, (ZF + ZB) / 2);
   const f = (x: number) => x.toFixed(5);
   const floor = new THREE.Mesh(
@@ -161,7 +161,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
       side: THREE.DoubleSide,
       vertexShader: `varying vec2 vW; void main() { vW = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
       fragmentShader: /* glsl */ `
-        uniform vec3 uLens; uniform float uStep; varying vec2 vW;
+        uniform vec3 uLens, uWCol; uniform float uStep, uTime, uWave, uCut; varying vec2 vW;
         float line(float v, float px) { float w = fwidth(v); float d = abs(fract(v - .5) - .5) / max(w, 1e-6); return smoothstep(px + .6, px - .4, d) * smoothstep(.45, .12, w); }
         void main() {
           float n = vW.x / ${f(SX)} + ${f(MID)}, T = -vW.y / ${f(SZ)} + 1.6;
@@ -171,13 +171,25 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
           // region where fewer than one electron fits in a Debye sphere, and where electrons turn quantum
           float nd = ${f(LENSES.number.a)} * n + ${f(LENSES.number.b)} * T + ${f(LENSES.number.c)};
           float ef = ${f(Math.log10(compute({ n: 1, T: 1, L: 1 }).fermi))} + .66667 * n;
-          float h1 = line((vW.x + vW.y) * 2., .4), h2 = line((vW.x - vW.y) * 2., .4);
+          float h1 = line((vW.x + vW.y) * 1.4, .4), h2 = line((vW.x - vW.y) * 1.4, .4);
           float e1 = fwidth(nd), e2 = fwidth(ef - T);
           a = max(a, h1 * smoothstep(e1, 0., nd) * .17);
           a = max(a, h2 * smoothstep(0., e2, ef - T) * .17);
           a = max(a, smoothstep(1.4, .4, abs(nd) / e1) * .75);
           a = max(a, smoothstep(1.4, .4, abs(ef - T) / e2) * .75);
           gl_FragColor = vec4(vec3(.05), a);
+          // Dotted wave fronts drift in from the thin side. In a thick plasma the wave stretches as the density nears
+          // the cutoff, k = sqrt(1 - n / nc), and goes no further. The phase is that k added up along the way.
+          float s = (vW.x - uCut) / ${f(SX)};
+          if (uWave > .01 && s < 0.) {
+            float u = sqrt(max(1. - pow(10., s), 1e-4)), gap = 1.7;
+            float phase = (s < -3. ? s + .26653 : .868589 * (u - .5 * log((1. + u) / (1. - u)))) * ${f(SX)} / gap - uTime * .32;
+            float row = floor(phase + .5), across = vW.y / .62 + .5 * mod(row, 2.);
+            vec2 to = vec2((phase - row) * gap / u, (fract(across) - .5) * .62);
+            float px = max(fwidth(vW.x), fwidth(vW.y)), size = max(.055, px * .9), dotted = smoothstep(size + px, size - px * .3, length(to));
+            dotted *= uWave * .62 * smoothstep(0., .25, -s);
+            gl_FragColor = vec4(mix(gl_FragColor.rgb, uWCol, dotted / max(dotted + a * (1. - dotted), 1e-4)), dotted + a * (1. - dotted));
+          }
         }`,
     }),
   );
@@ -234,32 +246,52 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     }
     scene.add(stem, marks, ring);
     const dotMat = new THREE.MeshBasicMaterial({ color: '#111', depthWrite: false, transparent: true });
-    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.075, 24).rotateX(-Math.PI / 2), dotMat);
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.1, 24).rotateX(-Math.PI / 2), dotMat);
     dot.position.set(x, 0.002, z);
     dot.renderOrder = -1;
     scene.add(dot);
 
-    // the wave that shines through it, if one is on: what comes in on the left, and what gets out on the right
+    // The wave that shines through it, if one is on: a dotted track slants in from the upper left, and what gets
+    // through carries on, what is reflected leaves to the lower left, and what is absorbed fades away inside.
     const beam = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.4, 1.4, 1, 1),
+      new THREE.PlaneGeometry(3.4, 1.6),
       new THREE.ShaderMaterial({
-        uniforms: { uT: { value: 1 }, uR: { value: 0 }, uOn: { value: 0 }, uTime: shared.uTime, uCol: { value: new THREE.Color('#1549a1') }, uK: { value: 9 } },
+        uniforms: { uT: { value: 1 }, uR: { value: 0 }, uOn: { value: 0 }, uTime: shared.uTime, uCol: { value: new THREE.Color('#3b82e6') }, uK: { value: 7 }, uNear_: { value: 0 } }, // from afar the tracks would only be clutter, so they appear on zooming in or pointing
         transparent: true,
         depthWrite: false,
         depthTest: false,
         vertexShader: `varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
         fragmentShader: /* glsl */ `
-          uniform float uT, uR, uOn, uTime, uK; uniform vec3 uCol; varying vec2 vP;
+          uniform float uT, uR, uOn, uTime, uK, uNear_; uniform vec3 uCol; varying vec2 vP;
+          const vec2 FACE = vec2(-.52, .1);
+          float px, gap; vec2 ink = vec2(0.); // the dots, and the pale rim that keeps them readable on a coloured glow
+          void put(float d, float size, float a) {
+            ink.x = max(ink.x, smoothstep(size + px * .7, size - px * .5, d) * a);
+            ink.y = max(ink.y, smoothstep(size + max(px * 2.2, .02), size, d) * a * .75);
+          }
+          // dots gliding along from a, in direction dir. Their strength goes from s0 to s1 between u0 and u1.
+          void track(vec2 a, vec2 dir, float len, float s0, float s1, float u0, float u1, bool head) {
+            vec2 q = vP - a; float u = dot(q, dir), v = dir.x * q.y - dir.y * q.x, go = uTime * .42, i = floor((u - go) / gap + .5);
+            for (float j = -1.; j <= 1.; j++) {
+              float at = (i + j) * gap, c = at + go, s = mix(s0, s1, smoothstep(u0, u1, c));
+              if (c < 0. || c > len || s < .06) continue;
+              float ends = smoothstep(0., .3, c + (s0 == s1 && !head ? 0. : 1.)) * (head ? smoothstep(len, len - .12, c) : 1.);
+              put(length(vec2(u - c, v - .085 * sin(uK * at))), max(.0095, min(px * 1.9, .026 + px * .2)) * (.55 + .45 * s), ends * (.35 + .65 * s));
+            }
+            if (head && s1 > .2) { // an arrowhead where it leaves
+              vec2 h = vec2(len + .02 - u, abs(v)); float k = clamp(dot(h, vec2(.8, .6)), 0., .15);
+              put(length(h - vec2(.8, .6) * k), max(.0045, px * .85), .35 + .65 * s1);
+            }
+          }
           void main() {
-            float in_ = 1. - smoothstep(-.75, .45, vP.x), k = uK * vP.x, w = uTime * 5.;
-            float y = .23 * (mix(uT, 1., in_) * sin(k - w) + uR * in_ * sin(-k - w));
-            float slope = .23 * uK * (mix(uT, 1., in_) * cos(k - w) - uR * in_ * cos(-k - w));
-            float d = abs(vP.y - y) / sqrt(1. + slope * slope), px = fwidth(vP.y), w0 = min(.034, px * 1.8);
-            float a = smoothstep(w0 + px, w0 - px * .5, d) * smoothstep(1.7, 1.25, abs(vP.x));
-            a *= mix(smoothstep(.0, .12, uT), 1., in_);
-            float halo = smoothstep(w0 * 2.6 + px, w0, d) * .7 * smoothstep(1.7, 1.25, abs(vP.x)) * mix(smoothstep(.0, .12, uT), 1., in_);
-            float al = max(a, halo) * uOn; if (al < .01) discard;
-            gl_FragColor = vec4(mix(vec3(1.), uCol, a / max(max(a, halo), 1e-3)), al);
+            px = max(fwidth(vP.x), fwidth(vP.y));
+            gap = .1 * exp2(ceil(log2(max(px * 5. / .1, .3)))); // the further away, the fewer dots
+            vec2 dir = normalize(vec2(1., -.3));
+            track(FACE - dir * .98, dir, .98, 1., 1., 0., 1., false);
+            track(FACE, dir, 2., 1., uT, .1, 1., true);
+            if (uR > .06) track(FACE, vec2(-dir.x, dir.y), .95, uR, uR, 0., 1., true);
+            float al = max(ink.x, ink.y) * uOn * max(uNear_, smoothstep(.033, .021, px)); if (al < .01) discard;
+            gl_FragColor = vec4(mix(vec3(1.), uCol, ink.x / max(max(ink.x, ink.y), 1e-3)), al);
           }`,
       }),
     );
@@ -301,20 +333,11 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
   }
 
   // ── the density a wave cannot get past ──────────────────────
-  const gate = new THREE.Group();
-  const gateMat = new THREE.ShaderMaterial({
-    uniforms: { uCol: { value: new THREE.Color('#1549a1') }, uOn: { value: 0 } },
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    vertexShader: `varying vec2 vU; void main() { vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-    fragmentShader: `uniform vec3 uCol; uniform float uOn; varying vec2 vU; void main() { float e = 1. - smoothstep(0., 1.5, min(vU.y / max(fwidth(vU.y), 1e-5), min(vU.x, 1. - vU.x) / max(fwidth(vU.x), 1e-5))); gl_FragColor = vec4(uCol, (.13 * pow(1. - vU.y, .7) + .8 * e * (1. - vU.y * .8)) * uOn); }`,
-  });
-  const gateWall = new THREE.Mesh(new THREE.PlaneGeometry(ZF - ZB, 5).rotateY(Math.PI / 2).translate(0, 2.5, (ZF + ZB) / 2), gateMat);
-  gateWall.renderOrder = 1;
-  const gateFoot = new THREE.Mesh(new THREE.PlaneGeometry(0.06, ZF - ZB).rotateX(-Math.PI / 2).translate(0, 0.004, (ZF + ZB) / 2), new THREE.MeshBasicMaterial({ color: '#1549a1', transparent: true, depthWrite: false }));
-  gateFoot.renderOrder = -1;
-  gate.add(gateWall, gateFoot);
+  const gate = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.05, ZF - ZB).rotateX(-Math.PI / 2).translate(0, 0.004, (ZF + ZB) / 2),
+    new THREE.MeshBasicMaterial({ color: '#3b82e6', transparent: true, depthWrite: false }),
+  );
+  gate.renderOrder = -1;
   gate.visible = false;
   scene.add(gate);
   let gateGoal = 0, waveOn = false;
@@ -641,6 +664,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     else setGuide(null);
   }
   let down: { x: number; y: number; t: number } | null = null;
+  let pressed: Item | null = null, chosen = -1e9; // the name a press began on, and when a press last chose something
   canvas.addEventListener('pointerdown', (e) => {
     cancel();
     down = { x: e.clientX, y: e.clientY, t: performance.now() };
@@ -665,8 +689,13 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     cursor.hidden = true;
     restoreGuide();
   });
+  canvas.addEventListener('pointercancel', () => (pressed = null));
   canvas.addEventListener('pointerup', (e) => {
+    const name = pressed;
+    pressed = null;
     if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6 || performance.now() - down.t > 600 || e.button !== 0) return;
+    chosen = performance.now();
+    if (name) return events.onSelect(name.s.id);
     const p = pick(e);
     if (p.item) events.onSelect(p.item.s.id);
     else if (p.floor) events.onProbe(10 ** p.floor.n, 10 ** p.floor.T);
@@ -680,14 +709,56 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
       const now = performance.now(), fresh = now - lastWheel > 260;
       lastWheel = now;
       const atEnd = camera.position.distanceTo(controls.target) >= homeR * 0.97;
-      if (fresh) passing = e.deltaY > 0 && atEnd && !e.ctrlKey && !selected;
-      if (passing) e.stopImmediatePropagation();
-      else cancel();
+      // if the browser itself is zoomed in, pinching must be able to undo that
+      const magnified = (visualViewport?.scale ?? 1) > 1.01;
+      if (e.ctrlKey || fresh || magnified) passing = magnified || (e.deltaY > 0 && atEnd && !e.ctrlKey && !selected);
+      if (passing) return e.stopImmediatePropagation();
+      if (e.ctrlKey) e.preventDefault();
+      cancel();
     },
-    { capture: true, passive: true },
+    { capture: true, passive: false },
   );
+  // Names, trays and the menu lie on top of the map. A pinch there (which arrives as a wheel with ctrl held) must zoom
+  // the map too: left alone, the browser magnifies the whole page and pushes the menu off the screen.
+  const pass = (e: WheelEvent) => {
+    const copy = new WheelEvent('wheel', e);
+    canvas.dispatchEvent(copy);
+    if (copy.defaultPrevented) e.preventDefault();
+  };
+  root.addEventListener(
+    'wheel',
+    (e) => {
+      if (e.target === canvas) return;
+      const inPanel = !!(e.target as Element).closest('[data-panel]');
+      if (labels.contains(e.target as Node) || (e.ctrlKey && !inPanel)) pass(e);
+      else if (e.ctrlKey && (visualViewport?.scale ?? 1) <= 1.01) e.preventDefault();
+    },
+    { passive: false },
+  );
+  // Safari on a Mac reports a pinch in its own way
+  if (!('ontouchstart' in window)) {
+    let scale = 1;
+    root.addEventListener('gesturestart', (e) => {
+      e.preventDefault();
+      scale = 1;
+    });
+    root.addEventListener('gesturechange', (e) => {
+      const g = e as Event & { scale: number; clientX: number; clientY: number };
+      e.preventDefault();
+      canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -Math.log(g.scale / scale) * 100, ctrlKey: true, clientX: g.clientX, clientY: g.clientY, bubbles: true, cancelable: true }));
+      scale = g.scale;
+    });
+  }
   for (const it of items) {
-    it.label.addEventListener('click', () => events.onSelect(it.s.id));
+    // a press on a name is a press on the map: it can turn into a drag, and only a still one opens the plasma
+    it.label.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      pressed = it;
+      canvas.dispatchEvent(new PointerEvent('pointerdown', e));
+    });
+    it.label.addEventListener('click', (e) => {
+      if (e.detail === 0 || performance.now() - chosen > 400) events.onSelect(it.s.id); // the keyboard
+    });
     it.label.addEventListener('pointerenter', () => hover(it));
     it.label.addEventListener('pointerleave', () => hover(null));
     it.label.addEventListener('focus', () => hover(it));
@@ -723,7 +794,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
     } else {
       controls.target.set(
         THREE.MathUtils.clamp(controls.target.x, X0, X1),
-        THREE.MathUtils.clamp(controls.target.y, 0, 8),
+        THREE.MathUtils.clamp(controls.target.y, 0, TALL),
         THREE.MathUtils.clamp(controls.target.z, ZB, ZF),
       );
       controls.update(dt);
@@ -774,6 +845,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
       if (it.fade > 0.02) for (const u of it.model.updates) u(shared.uTime.value);
       const b = it.beam.material.uniforms;
       b.uOn!.value += ((waveOn && (!selected || it === selected) ? it.fade : 0) - b.uOn!.value) * ease;
+      b.uNear_!.value += ((it === hovered ? 1 : 0) - b.uNear_!.value) * ease;
       b.uT!.value += (it.fate.t - b.uT!.value) * ease;
       b.uR!.value += (it.fate.r - b.uR!.value) * ease;
       it.beam.visible = b.uOn!.value > 0.02;
@@ -784,7 +856,8 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
       }
     });
     gate.position.x += (gateGoal - gate.position.x) * ease;
-    gateMat.uniforms.uOn!.value += ((waveOn ? 1 - flat : 0) - gateMat.uniforms.uOn!.value) * ease;
+    floorU.uWave.value += ((waveOn && !selected ? 1 : waveOn ? 0.35 : 0) - floorU.uWave.value) * ease;
+    floorU.uCut.value = gate.position.x;
     gate.visible = waveOn && gate.position.x > X0 && gate.position.x < X1;
     cutTick.at.x = gate.position.x;
     if (path) setWalker();
@@ -835,7 +908,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
           const gx = Math.max(q.x - d.x, d.x - q.x - w, 0), gy = Math.max(q.y - d.y, d.y - q.y - h, 0);
           c += Math.max(0, 1 - Math.hypot(gx, gy) / d.r) * 1.6;
         }
-        return c + (i === it.slot ? -0.35 : 0); // staying put is worth something, or names flicker as the map turns
+        return c + (i === it.slot ? -0.9 : 0); // staying put is worth something, or names flicker as the map turns
       };
       let p = above, slot = 0, best = Infinity;
       for (let i = 0; i <= SPOTS.length + 26; i++) {
@@ -847,9 +920,14 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
       it.slot = slot;
       const show = it.shown && p.ok && (it === hovered || (it.fade > 0.6 && p.free && !selected));
       // names glide between places, measured from the model so that they keep up with the camera
-      const c = project(it.root.position), k = still || !it.off ? 1 : 1 - Math.exp(-dt * 11);
-      const goal = { x: p.x - c.x, y: p.y - c.y };
-      it.off = show ? { x: (it.off?.x ?? goal.x) + (goal.x - (it.off?.x ?? goal.x)) * k, y: (it.off?.y ?? goal.y) + (goal.y - (it.off?.y ?? goal.y)) * k } : null;
+      const c = project(it.root.position), goal = { x: p.x - c.x, y: p.y - c.y };
+      if (!show) it.off = null;
+      else if (!it.off || still) it.off = { ...goal, vx: 0, vy: 0 };
+      else {
+        // a spring without bounce, so a name eases out of one place and into the next instead of darting
+        const o = it.off, w = 9, e = Math.exp(-w * dt), ax = o.x - goal.x, ay = o.y - goal.y, jx = (o.vx + w * ax) * dt, jy = (o.vy + w * ay) * dt;
+        it.off = { x: goal.x + (ax + jx) * e, y: goal.y + (ay + jy) * e, vx: (o.vx - w * jx) * e, vy: (o.vy - w * jy) * e };
+      }
       const x = clampX(c.x + (it.off?.x ?? goal.x)), y = c.y + (it.off?.y ?? goal.y);
       const lead = it.slot > SPOTS.length ? Math.max(0, Math.round(above.y - y)) : 0;
       if (it.lead !== lead) it.label.style.setProperty('--lead', `${(it.lead = lead)}px`);
@@ -966,8 +1044,8 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
         const col = waveColour(f), nc = cutoffDensity(f);
         gateGoal = wx(Math.log10(nc));
         if (!waveOn) gate.position.x = gateGoal;
-        gateMat.uniforms.uCol!.value.set(col);
-        (gateFoot.material as THREE.MeshBasicMaterial).color.set(col);
+        floorU.uWCol.value.set(col);
+        gate.material.color.set(col);
         cutTick.el.textContent = `cutoff: ${sci(nc)} per m³`;
         cutWidth = 0;
         for (const it of items) {
@@ -975,7 +1053,7 @@ export function createMap(root: HTMLElement, canvas: HTMLCanvasElement, events: 
           it.fate = { t: Math.sqrt(w.T), r: Math.sqrt(w.R) };
           it.beam.material.uniforms.uCol!.value.set(col);
           // a longer wave for a lower frequency: a hint, since the true lengths differ by a factor of 10¹³
-          it.beam.material.uniforms.uK!.value = 5 + ((Math.log10(f) - 5) / 13.6) * 13;
+          it.beam.material.uniforms.uK!.value = 6 + ((Math.log10(f) - 5) / 13.6) * 6;
         }
       }
       waveOn = f !== null;

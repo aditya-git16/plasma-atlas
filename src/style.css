@@ -100,6 +100,8 @@ button {
   /* a drag turns the map, so it must not select the names it passes over */
   -webkit-user-select: none;
   user-select: none;
+  /* two fingers zoom the map, never the page */
+  touch-action: pan-x pan-y;
 }
 .plasma canvas {
   position: absolute;
@@ -154,6 +156,7 @@ button {
   left: 0;
   visibility: hidden;
   pointer-events: auto;
+  touch-action: none;
   font-size: 13px;
   line-height: 1.25;
   padding: 2px 4px;
@@ -171,6 +174,7 @@ button {
   pointer-events: none;
 }
 .plasma .labels i {
+  color: #2468c8;
   font-style: normal;
   font-weight: 700;
   margin-left: 5px;
@@ -556,10 +560,28 @@ select {
 }
 
 @media (min-width: 1000px) {
+  /* the slider on the left and what it does on the right, so that the map keeps its height */
+  .plasma:not([data-open]) .tray[data-tray='wave']:not([hidden]) {
+    display: grid;
+    grid-template-columns: 620px minmax(0, 480px);
+    grid-template-rows: auto auto auto;
+    column-gap: 48px;
+    width: auto;
+  }
+  .plasma:not([data-open]) .tray[data-tray='wave'] > p {
+    grid-column: 2;
+  }
+  .plasma:not([data-open]) .tray[data-tray='wave'] > [data-wave-tally] {
+    grid-row: 1;
+    margin-top: 0;
+  }
+  .plasma:not([data-open]) .tray[data-tray='wave'] > .small {
+    grid-row: 2 / 4;
+  }
   /* title on the left, words beside it, so that neither covers the tall models at the back */
   .plasma .intro {
     display: grid;
-    grid-template-columns: 330px minmax(0, 480px);
+    grid-template-columns: 420px minmax(0, 480px);
     column-gap: 40px;
     max-width: none;
   }

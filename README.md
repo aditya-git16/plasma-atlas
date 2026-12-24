@@ -12,7 +12,7 @@ An interactive 3D map of twenty-one plasmas, from a candle flame and a neon sign
 
 Click a plasma to see its numbers and compare it with the last one you opened. Click the floor to make your own.
 
-- **Wave** shines anything from radio to X-rays through every plasma and shows whether it passes, reflects or is absorbed.
+- **Wave** shines anything from radio to X-rays through every plasma and shows whether it passes, reflects or is absorbed. On the floor, a dotted wave runs up to the density where it must stop, stretching as it gets there. Zoom in or point at a plasma to watch the wave meet it.
 - **Paths** follow one plasma as it changes: from the Sun to the Earth, from a tokamak's core to its wall, and as lightning cools.
 - **Tours** are three short guided walks: what makes a plasma, why radio goes silent, and three ways to fusion.
 - **Figure** saves the flat map as SVG or PNG, with up to five of your own plasmas on it.

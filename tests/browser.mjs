@@ -115,6 +115,34 @@ const jobs = [
     assert.deepEqual(under, [], 'the cutoff covers no name');
     await shot('wave-phone');
   }),
+  visit('pinching zooms the map, never the page', { hash: '#wave=6' }, async (page) => {
+    const cdp = await page.context().newCDPSession(page);
+    const spots = { name: '[data-id=icp]', tray: '[data-wave-tally]', menu: '.bar' };
+    for (const [what, where] of Object.entries(spots)) {
+      const b = await page.locator(where).boundingBox(), x = b.x + 20, y = b.y + 8;
+      const width = () => page.evaluate(() => ['tokamak', 'dbd'].map((id) => document.querySelector(`[data-id=${id}]`).style.transform).join());
+      const before = await width();
+      await cdp.send('Input.synthesizePinchGesture', { x, y, scaleFactor: 1.2, relativeSpeed: 800, gestureSourceType: 'mouse' });
+      await page.waitForTimeout(500);
+      assert.equal(await page.evaluate(() => visualViewport.scale), 1, `the page stays put (${what})`);
+      assert.notEqual(await width(), before, `the map zooms (${what})`);
+    }
+    await page.click('[data-height]', { trial: true });
+  }),
+  visit('a drag that begins on a name turns the map', { hash: '#wave=6' }, async (page) => {
+    const spot = () => page.locator('[data-id=corona]').boundingBox();
+    const b = await page.locator('[data-id=icp]').boundingBox(), from = await spot();
+    await page.mouse.move(b.x + 20, b.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 200, b.y + 20, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    const to = await spot();
+    assert.ok(Math.hypot(from.x - to.x, from.y - to.y) > 30, 'it turned');
+    assert.ok(await page.locator('[data-panel]').isHidden(), 'and opened nothing');
+    await page.locator('[data-id=corona]').click();
+    assert.equal(await title(page), 'Solar corona', 'a still press opens it');
+  }),
   visit('height and filter', {}, async (page, shot) => {
     await page.selectOption('[data-height]', 'field');
     await page.selectOption('[data-show]', 'fusion');

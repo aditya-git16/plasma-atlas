@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { figureSvg } from '../src/figure.ts';
 import { along, PATHS, pathById } from '../src/paths.ts';
 import { compute, HEIGHTS } from '../src/physics.ts';
-import { RANGE, standApart } from '../src/scene.ts';
+import { RANGE, SIZE, standApart, SX, SZ } from '../src/scene.ts';
 import { read, START, write, type State } from '../src/state.ts';
 import { TOURS } from '../src/tours.ts';
 import { byId, GROUPS, ZOO } from '../src/zoo.ts';
@@ -51,8 +51,8 @@ describe('journeys and tours', () => {
 
 describe('the map', () => {
   it('stands every model clear of the others', () => {
-    const at = standApart(ZOO.map((s) => ({ x: Math.log10(s.n) * 1.4, y: Math.log10(compute(s).sizeRatio) * 0.43, z: -Math.log10(s.T) * 3.9 })));
-    for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) expect(Math.hypot(at[i]!.x - at[j]!.x, at[i]!.z - at[j]!.z), `${ZOO[i]!.id} ${ZOO[j]!.id}`).toBeGreaterThan(2.3);
+    const at = standApart(ZOO.map((s) => ({ x: Math.log10(s.n) * SX, y: Math.log10(compute(s).sizeRatio) * 0.48, z: -Math.log10(s.T) * SZ })));
+    for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) expect(Math.hypot(at[i]!.x - at[j]!.x, at[i]!.z - at[j]!.z), `${ZOO[i]!.id} ${ZOO[j]!.id}`).toBeGreaterThan(2.4 * SIZE);
   });
   it('keeps every height on its axis', () => {
     for (const [k, h] of Object.entries(HEIGHTS))
